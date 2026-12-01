@@ -72,5 +72,5 @@ if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
 
 $installer = Join-Path $destination "LMUPowerPack-$Version-win-x64-Setup.exe"
 $sha = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-"$sha  $([IO.Path]::GetFileName($installer))" | Set-Content -LiteralPath "$installer.sha256" -Encoding ascii
+"$sha  $([IO.Path]::GetFileName($installer))`n" | Set-Content -LiteralPath "$installer.sha256" -Encoding ascii -NoNewline
 Get-Item -LiteralPath $installer, "$installer.sha256"
