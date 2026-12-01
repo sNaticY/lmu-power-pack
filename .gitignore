@@ -1,0 +1,31 @@
+# .NET build output and test artifacts
+**/bin/
+**/obj/
+**/TestResults/
+**/artifacts/
+/.artifacts/
+/.artifacts-verify/
+*.trx
+*.coverage
+*.coveragexml
+
+# Local IDE settings
+.vs/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+
+# Local secrets (keep shareable templates)
+.env
+.env.*
+!.env.example
+!.env.template
+
+# OS-generated files
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local career content backups
+/App/Content/careers.json.*.bak

@@ -1,0 +1,59 @@
+@implements IAsyncDisposable
+@using LMUPowerPack.App.Diagnostics
+@using Microsoft.Extensions.Logging
+@inject IJSRuntime JS
+@inject ErrorReportingService Reports
+@inject ILogger<BrowserErrorInterop> Logger
+
+@code {
+    private DotNetObjectReference<BrowserErrorInterop>? reference;
+    private bool connected;
+    private bool disposed;
+
+    protected override void OnInitialized() => Reports.Changed += ConsentChanged;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        reference = DotNetObjectReference.Create(this);
+        try
+        {
+            await JS.InvokeVoidAsync("powerPackErrors.connect", reference, Reports.IsEnabled);
+            connected = true;
+        }
+        catch (Exception error) { LogBridgeFailure(error); }
+    }
+
+    private void ConsentChanged() => _ = SyncConsentAsync();
+
+    private async Task SyncConsentAsync()
+    {
+        try
+        {
+            await InvokeAsync(async () =>
+            {
+                if (connected && !disposed)
+                    await JS.InvokeVoidAsync("powerPackErrors.setEnabled", Reports.IsEnabled);
+            });
+        }
+        catch (Exception error) { LogBridgeFailure(error); }
+    }
+
+    [JSInvokable]
+    public void ReportJavaScript(JavaScriptErrorReport? report)
+    {
+        if (!disposed) Reports.CaptureJavaScript(report);
+    }
+
+    private void LogBridgeFailure(Exception error) =>
+        Logger.LogWarning(error, "The JavaScript error-reporting bridge is unavailable; the app continues.");
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        Reports.Changed -= ConsentChanged;
+        try { if (connected) await JS.InvokeVoidAsync("powerPackErrors.disconnect"); }
+        catch (Exception error) { LogBridgeFailure(error); }
+        reference?.Dispose();
+    }
+}

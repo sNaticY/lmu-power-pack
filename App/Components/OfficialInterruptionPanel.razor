@@ -1,0 +1,132 @@
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Persistence
+@using LMUPowerPack.App.Ui.Official
+@using LMUPowerPack.Settlement.Career
+@using LMUPowerPack.Settlement.Finality
+
+<section class="career-results-block" aria-labelledby="interruption-heading">
+    <div class="section-title" id="interruption-heading">@Text.T("SAVED WEEKEND / RESUME", "已存赛事周末 / 继续")</div>
+    <p>@Text.T("Save and exit in LMU first. Refresh save list pauses only the app's result watcher and scans this attempt's saves. Save progress preserves that save reference; it does not create a game save or finish the attempt.", "请先在 LMU 中保存并退出。刷新存档列表只会暂停应用的成绩监听并扫描本次尝试的存档。保存进度会保留该存档引用；不会创建游戏存档或结束本次尝试。")</p>
+    <p>@(ManualChecks ? Text.T("Loading a save keeps the same weekend. Click Drive yourself in LMU, then return to check results. If it is already loaded, check its status without loading again.", "载入存档会继续原来的周末。请在 LMU 手动开始驾驶，跑完后返回检查结果。如果比赛已经加载，请检查状态，无需重复载入。") : Text.T("Loading a save does not create a new weekend. The app verifies the native weekend and session identity before collecting results; it does not drive for you. If the race is already running in LMU, continue observing instead of loading again.", "载入存档不生成新周末。App 会确认原生周末及节次身份后继续采集结果；不会自动驾驶。若 LMU 中的比赛本来就在继续，只需继续监听，不要重复载入。"))</p>
+    @if (!LoadEnabled) { <p>@Text.T("Automatic saved-race loading is disabled by the central dispatch capability. Manual loading in LMU remains separate from evidence capture.", "中央调度功能已禁用自动加载比赛存档。在 LMU 中手动加载与证据采集仍是独立的操作。")</p> }
+    @if (!ConnectionReady) { <p role="status">@UiMessageText.Translate(ConnectionMessage, Text.Language) @Text.T("Connect to LMU and verify its catalog before loading a save.", "连接 LMU 并完成目录核验后才能载入存档。")</p> }
+    @if (!string.IsNullOrWhiteSpace(ResumeMessage)) { <p>@Text.T("Read-only reconciliation:", "只读核对：") @UiMessageText.Translate(ResumeMessage, Text.Language)</p> }
+    @if (Workspace?.Binding is { } binding)
+    {
+        <button class="text-button" type="button" disabled="@Busy" @onclick="Refresh">@Text.T("Refresh save list", "刷新存档列表")</button>
+        <button class="text-button" type="button" disabled="@(Busy || Watching)" @onclick="() => OnContinue.InvokeAsync()">@(ManualChecks ? Text.T("Check this weekend's results (does not load a save)", "检查当前周末结果（不加载存档）") : Text.T("Continue observing current weekend (does not load a save)", "继续监听当前赛事周末（不加载存档）"))</button>
+        @foreach (var session in binding.Sessions)
+        {
+            var match = Workspace.MatchFor(session.SessionId);
+            var decision = Workspace.DecisionFor(session.SessionId);
+            var finality = Workspace.FinalityFor(session.SessionId);
+            var actions = Workspace.ActionsFor(session.SessionId);
+            <article class="career-receipt" @key="session.SessionId">
+                <b>@UiMessageText.SessionKindLabel(session.Kind, Text.Language) · @session.SessionId.Value</b>
+                <p>@(match is { } matched ? UiMessageText.Translate(matched.Reason, Text.Language) : Text.T("Refresh saves before choosing a disposition.", "请先刷新存档再选择处理方式。"))</p>
+                <p>@Text.T("Save:", "存档：") @UiMessageText.SaveOutcomeLabel(match?.Outcome, Text.Language) · @Text.T("Decision:", "决定：") @UiMessageText.SaveDecisionLabel(decision?.Decision, Text.Language)</p>
+                @if (match?.MatchedName is { } name) { <p>@name · @Text.T("elapsed", "已用时") @match.SessionElapsedTime · SHA-256 @match.MatchedSha256</p> }
+                @if (finality is not null) { <p>@Text.T("Finality:", "最终性：") @UiMessageText.FinishStatusLabel(finality.FinishStatus, Text.Language)</p> }
+                @if (Workspace.BranchFor(session.SessionId) is { } branch) { <p>@Text.T("Resume evidence branch:", "继续比赛证据分支：") @branch.BranchId</p> }
+                @if (Workspace.ObservationFor(session.SessionId) is { } observation) { <p>@Text.T("Resume baseline:", "继续比赛基准：") @observation.ObservationId · @observation.StartedAtUtc.ToLocalTime().ToString("g")</p> }
+                <button class="text-button" type="button" disabled="@(Busy || Watching || match?.CanSaveProgress != true || Workspace.HasFinalDnf || decision is not null && (decision.Decision != OfficialSaveDecisionKind.SaveProgress || decision.SaveSha256 == match.MatchedSha256) || finality is not null)" @onclick="() => Save(session.SessionId)">@Text.T("Keep saved progress", "保留存档进度")</button>
+                <button class="text-button" type="button" disabled="@(Busy || Watching || match?.CanConfirmFinalDnf != true || decision?.Decision == OfficialSaveDecisionKind.FinalDnf || finality is not null)" @onclick="() => AskDnf(session.SessionId)">@Text.T("Choose final DNF…", "选择最终 DNF…")</button>
+                <p>@UiMessageText.Translate(actions.Reason, Text.Language)</p>
+                <button class="text-button" type="button" disabled="@(Busy || Watching || !actions.CanObserve)" @onclick="() => Observe(session.SessionId)">@Text.T("Record resume baseline", "记录继续比赛基准")</button>
+                <button class="text-button" type="button" disabled="@(Busy || Watching || !ConnectionReady || !LoadEnabled || !actions.CanLoad)" @onclick="() => AskLoad(session.SessionId)">@Text.T("Load saved race…", "载入存档…")</button>
+                <button class="text-button" type="button" disabled="@(Busy || Watching || !actions.CanCapture)" @onclick="() => Capture(session.SessionId)">@Text.T("Retry resumed result capture", "重试采集继续比赛的成绩")</button>
+                <button class="text-button" type="button" disabled="@(Busy || Watching || !actions.CanAssess)" @onclick="() => Assess(session.SessionId)">@Text.T("Verify finish for settlement", "核验完赛以结算")</button>
+            </article>
+        }
+        @if (pendingDnf is { } pending)
+        {
+            <div class="career-inline-warning" role="alertdialog" aria-label="@Text.T("Confirm final DNF", "确认最终 DNF")">
+                <p>@Text.T("Confirm final DNF for {0}? This records an irreversible final decision, not a save or reward.", "确认将 {0} 标记为最终 DNF？此操作记录不可撤销的最终决定，不是保存进度或颁发奖励。", pending.Value)</p>
+                <button type="button" disabled="@Busy" @onclick="ConfirmDnf">@Text.T("Confirm final DNF", "确认最终 DNF")</button>
+                <button type="button" @onclick="CancelDnf">@Text.T("Keep attempt unchanged", "保持本次尝试不变")</button>
+            </div>
+        }
+        @if (pendingLoad is { } load)
+        {
+            <div class="career-inline-warning" role="alertdialog" aria-label="@Text.T("Confirm saved-race load", "确认加载存档")">
+                <p>@Text.T("Load {0}? Once LMU reaches the pit garage, click Start Driving yourself to continue this attempt.", "确认加载 {0}？进入 LMU 维修区车库后，请亲自点击「开始驾驶」，继续这次尝试。", Workspace.MatchFor(load.SessionId)?.MatchedName ?? "—")</p>
+                <p>SHA-256 @load.SaveSha256</p>
+                <button type="button" disabled="@(Busy || !ConnectionReady || !LoadEnabled)" @onclick="ConfirmLoad">@Text.T("Confirm saved-race load", "确认加载存档")</button>
+                <button type="button" @onclick="CancelLoad">@Text.T("Keep LMU unchanged", "不更改 LMU")</button>
+            </div>
+        }
+    }
+    else { <p>@Text.T("No active formal attempt selected.", "未选择进行中的正式尝试。")</p> }
+    @if (!string.IsNullOrWhiteSpace(Message)) { <p role="status">@UiMessageText.Translate(Message, Text.Language)</p> }
+</section>
+
+@code {
+    [Parameter] public OfficialWorkspace? Workspace { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool Watching { get; set; }
+    [Parameter] public bool ManualChecks { get; set; }
+    [Parameter] public EventCallback OnContinue { get; set; }
+    [Parameter] public string Message { get; set; } = "";
+    [Parameter] public string ResumeMessage { get; set; } = "";
+    [Parameter] public EventCallback OnRefresh { get; set; }
+    [Parameter] public EventCallback<SessionId> OnSave { get; set; }
+    [Parameter] public EventCallback<SessionId> OnDnf { get; set; }
+    [Parameter] public bool LoadEnabled { get; set; }
+    [Parameter] public bool ConnectionReady { get; set; }
+    [Parameter] public string ConnectionMessage { get; set; } = "LMU is not connected.";
+    [Parameter] public EventCallback<SessionId> OnObserve { get; set; }
+    [Parameter] public EventCallback<SessionId> OnCapture { get; set; }
+    [Parameter] public EventCallback<SessionId> OnAssess { get; set; }
+    [Parameter] public EventCallback<OfficialSaveLoadIntent> OnLoad { get; set; }
+    private SessionId? pendingDnf;
+    private OfficialSaveLoadIntent? pendingLoad;
+    private OfficialWorkspace? confirmationWorkspace;
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(confirmationWorkspace, Workspace) || Busy) { CancelDnf(); CancelLoad(); }
+        if (!ConnectionReady || !LoadEnabled) CancelLoad();
+    }
+    private Task Refresh() { CancelDnf(); return Busy ? Task.CompletedTask : OnRefresh.InvokeAsync(); }
+    private Task Save(SessionId id) { CancelDnf(); return Busy ? Task.CompletedTask : OnSave.InvokeAsync(id); }
+    internal void AskDnf(SessionId id)
+    {
+        CancelLoad();
+        if (Busy || Watching || Workspace?.MatchFor(id)?.CanConfirmFinalDnf != true) return;
+        pendingDnf = id;
+        confirmationWorkspace = Workspace;
+    }
+    internal Task ConfirmDnf()
+    {
+        var id = pendingDnf;
+        var valid = !Busy && !Watching && ReferenceEquals(confirmationWorkspace, Workspace)
+            && id is not null && Workspace?.MatchFor(id.Value)?.CanConfirmFinalDnf == true;
+        CancelDnf();
+        return valid ? OnDnf.InvokeAsync(id!.Value) : Task.CompletedTask;
+    }
+    internal void CancelDnf() { pendingDnf = null; confirmationWorkspace = null; }
+    internal void AskLoad(SessionId id)
+    {
+        CancelDnf();
+        if (Busy || Watching || !ConnectionReady || !LoadEnabled || Workspace?.ActionsFor(id).CanLoad != true
+            || Workspace.SelectedCareerId is not { } career || Workspace.Binding is not { } binding
+            || Workspace.RunId is not { } run || Workspace.LastRefresh is not { } refresh
+            || Workspace.MatchFor(id)?.MatchedSha256 is not { } sha) return;
+        pendingLoad = new(career, binding.AttemptId, id, run, Workspace.Revision, refresh.RefreshId, sha);
+        confirmationWorkspace = Workspace;
+    }
+    internal Task ConfirmLoad()
+    {
+        var intent = pendingLoad;
+        var valid = !Busy && !Watching && ConnectionReady && LoadEnabled && intent is not null && ReferenceEquals(confirmationWorkspace, Workspace)
+            && Workspace?.ActionsFor(intent.SessionId).CanLoad == true;
+        CancelLoad();
+        return valid ? OnLoad.InvokeAsync(intent!) : Task.CompletedTask;
+    }
+    internal void CancelLoad() { pendingLoad = null; confirmationWorkspace = null; }
+    internal Task Observe(SessionId id) => !Busy && Workspace?.ActionsFor(id).CanObserve == true ? OnObserve.InvokeAsync(id) : Task.CompletedTask;
+    internal Task Capture(SessionId id) => !Busy && Workspace?.ActionsFor(id).CanCapture == true ? OnCapture.InvokeAsync(id) : Task.CompletedTask;
+    internal Task Assess(SessionId id) => !Busy && Workspace?.ActionsFor(id).CanAssess == true ? OnAssess.InvokeAsync(id) : Task.CompletedTask;
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

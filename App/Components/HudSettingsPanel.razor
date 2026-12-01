@@ -1,0 +1,53 @@
+@inject LMUPowerPack.Telemetry.HudPreferencesStore Preferences
+@using LMUPowerPack.Telemetry
+
+<div class="settings-section-title"><span>04</span><h3>@Text.T("IN-GAME HUD", "游戏内 HUD")</h3><small>@Text.T("ALWAYS ON TOP", "始终置顶")</small></div>
+<div class="settings-hud-fields">
+    <label for="hud-anchor">@Text.T("Screen position", "屏幕位置")</label>
+    <select id="hud-anchor" @bind="anchor" @bind:after="ResetAnchorOffset" disabled="@saving">
+        <option value="@HudAnchor.TopLeft">@Text.T("Top left", "左上")</option>
+        <option value="@HudAnchor.TopCenter">@Text.T("Top center", "顶部居中")</option>
+    </select>
+    <label for="hud-offset-x">@Text.T("Horizontal offset (px)", "水平偏移（像素）")</label>
+    <input id="hud-offset-x" type="number" min="-8192" max="8192" step="1" @bind="offsetX" disabled="@saving" />
+    <label for="hud-offset-y">@Text.T("Distance from top (px)", "距顶部距离（像素）")</label>
+    <input id="hud-offset-y" type="number" min="0" max="8192" step="1" @bind="offsetY" disabled="@saving" />
+</div>
+<p class="settings-footer">@Text.T("Only shown while LMU is fullscreen and in the foreground. Hidden in this app, on the desktop, and when you switch away from LMU. Use 0 horizontal offset for exact top center.", "仅在 LMU 全屏且位于前台时显示。在本应用、桌面或切换离开 LMU 时隐藏。水平偏移设为 0 可精确居中。")</p>
+<p class="settings-footer">@Text.T("Use Borderless fullscreen in LMU. Exclusive fullscreen cannot reliably display this external HUD.", "请在 LMU 中使用无边框全屏。独占全屏无法可靠显示外部 HUD。")</p>
+<button class="primary-button" type="button" disabled="@(saving || Preferences.LoadError is not null)" @onclick="SaveAsync">@(saving ? Text.T("Saving…", "正在保存…") : Text.T("Save HUD position", "保存 HUD 位置"))</button>
+@if (!string.IsNullOrEmpty(Preferences.LoadError)) { <p class="career-action-message" role="alert">@Text.T("HUD preferences could not be read. The default position is used and the original file was preserved. {0}", "无法读取 HUD 偏好，正在使用默认位置，原文件已保留。{0}", Preferences.LoadError)</p> }
+@if (!string.IsNullOrEmpty(error)) { <p class="career-action-message" role="alert">@error</p> }
+else if (saved) { <p class="career-action-message" role="status">@Text.T("HUD position saved and applied. No restart needed.", "HUD 位置已保存并应用，无需重启。")</p> }
+
+@code {
+    private HudAnchor anchor;
+    private int offsetX, offsetY;
+    private bool saving;
+    private bool saved;
+    private string? error;
+    private void ResetAnchorOffset() => offsetX = anchor == HudAnchor.TopCenter ? 0 : 24;
+    protected override void OnInitialized()
+    {
+        var p = Preferences.Current;
+        anchor = p.Anchor; offsetX = p.OffsetX; offsetY = p.OffsetY;
+    }
+    private async Task SaveAsync()
+    {
+        saving = true;
+        try
+        {
+            await Preferences.SaveAsync(new(Anchor: anchor, OffsetX: offsetX, OffsetY: offsetY));
+            saved = true;
+            error = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            saved = false;
+            error = ex.Message;
+        }
+        finally { saving = false; }
+    }
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

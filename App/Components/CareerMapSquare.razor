@@ -1,0 +1,96 @@
+@using LMUPowerPack.App.Ui.Career
+@using LMUPowerPack.App.Ui
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Settlement.Career
+
+@{
+    var raceBadge = Kind == "EVENT" && Round is null ? CareerRaceBadge.Find(Logo) : null;
+    var seriesBadge = Kind == "SERIES" && Round is null ? CareerSeriesBadge.Find(Logo) : null;
+    var raceGroup = raceBadge?.Name;
+    var tooltip = raceGroup is null || Title.Contains(raceGroup, StringComparison.Ordinal)
+        ? $"{Title} · {AppearanceLabel}" : $"{Title} · {raceGroup} · {AppearanceLabel}";
+}
+
+<button class="event-node career-map-node @Appearance.CssClass @(IsSelected ? "selected" : "")" type="button"
+        data-route-anchor="@(Round is null ? "true" : null)"
+        aria-pressed="@(IsSelected ? "true" : "false")"
+        aria-label="@Text.T("{0}: {1}; {2}{3} / {4} stars", "{0}：{1}；{2}{3} / {4} 星", Title, AppearanceLabel, IsSelected ? Text.T("selected; ", "已选中；") : "", ClaimedStars?.ToString() ?? "—", AvailableStars)"
+        aria-description="@raceGroup"
+        title="@tooltip"
+        @onclick="OnSelect">
+    <span class="node-top"><span class="node-kind"><span class="node-status-icon" aria-hidden="true">@Appearance.Icon</span>@KindLabel</span><span class="node-index">@Index.ToString("00")</span></span>
+    <span class="node-content">
+        <span class="node-art">
+            @if (Round is not null)
+            {
+                <LmuArtworkImage Kind="layout" TrackId="@TrackId" TrackName="@TrackName" CssClass="node-layout" Alt="" CompactTint="true" />
+                <svg class="node-logo" aria-hidden="true"><use href="assets/event-logos.svg#track"></use></svg>
+            }
+            else if (raceBadge is not null)
+            {
+                <span class="node-race-badge" style="@($"--race-badge-image: url('assets/race-badges/{raceBadge.Key}.png')")" aria-hidden="true"></span>
+            }
+            else if (seriesBadge is not null)
+            {
+                <svg class="node-logo node-series-badge" viewBox="0 0 48 48" aria-hidden="true">
+                    <use href="@($"assets/series-badges.svg#{seriesBadge.Key}")"></use>
+                </svg>
+            }
+            else
+            {
+                @if (Kind == "SERIES")
+                {
+                    <img class="node-logo node-logo-full" src="@($"assets/event-logos/{LogoKey}-compact-v3.png")" alt="" />
+                }
+                else if (LogoKey is "rain-series" or "light-tour" or "temperature-series" or "skies-cup" or "sprint-tour" or "endurance-tour")
+                {
+                    <img class="node-logo node-logo-full" src="@($"assets/event-logos/{LogoKey}-full-v3.png")" alt="" />
+                }
+                else if (LogoKey is "sprint" or "rain" or "endurance")
+                {
+                    <img class="node-logo node-logo-full" src="@($"assets/event-logos/{LogoKey}-wordmark-v2.png")" alt="" />
+                }
+                else
+                {
+                    <img class="node-logo node-logo-full" src="@($"assets/event-logos/{LogoKey}.png")" alt="" />
+                }
+                <span class="node-logo node-logo-compact" data-logo="@LogoKey" style="@($"--compact-image: url('assets/event-logos/{LogoKey}-compact-v3.png')")" aria-hidden="true"></span>
+            }
+        </span>
+        <strong>@Title</strong>
+    </span>
+    <span class="node-stars">✦ @(ClaimedStars?.ToString() ?? "—") <small>/ @AvailableStars</small></span>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public CareerEventCardView Projection { get; set; } = default!;
+    [Parameter] public bool IsSelected { get; set; }
+    [Parameter] public int Index { get; set; } = 1;
+    [Parameter] public EventCallback OnSelect { get; set; }
+    [Parameter] public NodeAppearance Appearance { get; set; } = new("is-unconfirmed", "?", "UNCONFIRMED");
+    [Parameter] public StageDefinition? Round { get; set; }
+    [Parameter] public string Kind { get; set; } = "EVENT";
+    [Parameter] public string? Logo { get; set; }
+    [Parameter] public string? TrackId { get; set; }
+    [Parameter] public string? TrackName { get; set; }
+    private string LogoKey => Logo is "sprint" or "night" or "pit" or "fuel" or "day" or "rain" or "weather" or "multiclass" or "endurance" or "temperature" or "rain-series" or "light-tour" or "temperature-series" or "skies-cup" or "sprint-tour" or "endurance-tour" ? Logo : "sprint";
+    private string Title => Round?.Title ?? Projection.Title;
+    private string KindLabel => Appearance.CssClass == "is-car-locked" ? Text.T("CAR UNAVAILABLE", "赛车不符")
+        : Kind switch { "EVENT" => Text.T("EVENT", "赛事"), "SERIES" => Text.T("SERIES", "系列赛"), "ROUND" => Text.T("ROUND", "轮次"), _ => Kind };
+    private string AppearanceLabel => Appearance.Label switch
+    {
+        "IN PROGRESS" => Text.T("IN PROGRESS", "进行中"), "COMPLETED" => Text.T("COMPLETED", "已完成"),
+        "CAR UNAVAILABLE" => Text.T("Selected car unavailable in this season", "所选赛车不适用于此赛季"),
+        "DLC MISSING" => Text.T("DLC MISSING", "DLC 缺失"), "TRACK UNAVAILABLE" => Text.T("TRACK UNAVAILABLE", "赛道不可用"), "CONDITIONS UNMET" => Text.T("CONDITIONS UNMET", "条件未满足"),
+        "OWNERSHIP UNCONFIRMED" => Text.T("OWNERSHIP UNCONFIRMED", "所有权待确认"), "AVAILABLE" => Text.T("AVAILABLE", "可用"),
+        "UNCONFIRMED" => Text.T("UNCONFIRMED", "未确认"), _ => Appearance.Label
+    };
+    private IEnumerable<CareerGoalView> ShownGoals => Round is not null
+        ? Projection.Goals.Where(g => Round.Goals.Any(r => r.Id == g.GoalId))
+        : Kind == "SERIES" ? Projection.Goals.Where(g => !Projection.Rounds.Any(r => r.Goals.Any(goal => goal.Id == g.GoalId)))
+        : Projection.Goals;
+    private int AvailableStars => Round?.Goals.Sum(g => g.Stars) ?? (Kind == "SERIES" ? ShownGoals.Sum(g => g.Stars) : Projection.AvailableStars);
+    private int? ClaimedStars => Projection.Career is null ? null : ShownGoals.Where(g => g.Claimed).Sum(g => g.Stars);
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

@@ -1,0 +1,67 @@
+[
+  {
+    "id": "311_ACTIONDD216F75",
+    "desc": "Action Express Racing #311:LM",
+    "vehicle": "Action Express Racing #311:LM 1.49",
+    "fullPathTree": "WEC 2023, Hypercar, Cadillac V-Series.R",
+    "isOwned": true,
+    "manufacturer": "Cadillac",
+    "classes": [
+      "Cadillac_V_lmdh",
+      "Hypercar",
+      "WEC2023"
+    ]
+  },
+  {
+    "id": "46_25_ADES51981969",
+    "desc": "ADESS Racing Team 2025 #46:ELMS",
+    "vehicle": "ADESS Racing Team 2025 #46:ELMS 1.03",
+    "fullPathTree": "ELMS 2025, LMP3, ADESS AD25 LMP3",
+    "isOwned": true,
+    "manufacturer": "ADESS",
+    "classes": [
+      "ADESS_AD25_LMP3",
+      "ELMS2025",
+      "LMP3"
+    ]
+  },
+  {
+    "id": "46_25_ADES20619231",
+    "desc": "ADESS Racing Team 2025 #46:LMU1",
+    "vehicle": "ADESS Racing Team 2025 #46:LMU1 1.03",
+    "fullPathTree": "ELMS 2025, LMP3, ADESS AD25 LMP3",
+    "isOwned": true,
+    "manufacturer": "ADESS",
+    "classes": [
+      "ADESS_AD25_LMP3",
+      "ELMS2025",
+      "LMP3"
+    ]
+  },
+  {
+    "id": "51_25_AFCODD49435F",
+    "desc": "AF Corse 2025 #51:ELMS",
+    "vehicle": "AF Corse 2025 #51:ELMS 1.25",
+    "fullPathTree": "ELMS 2025, GT3, Ferrari 296 LMGT3",
+    "isOwned": false,
+    "manufacturer": "Ferrari",
+    "classes": [
+      "ELMS2025",
+      "Ferrari_296_LMGT3",
+      "GT3"
+    ]
+  },
+  {
+    "id": "78_24_AKKOB531A8E8",
+    "desc": "Akkodis ASP Team 2024 #78:EC1",
+    "vehicle": "Akkodis ASP Team 2024 #78:EC1 1.13",
+    "fullPathTree": "WEC 2024, GT3, Lexus RCF LMGT3",
+    "isOwned": false,
+    "manufacturer": "Lexus",
+    "classes": [
+      "GT3",
+      "Lexus_RCF_GT3",
+      "WEC2024"
+    ]
+  }
+]

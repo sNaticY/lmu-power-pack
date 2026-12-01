@@ -1,0 +1,32 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="modal-scrim artwork-setup-scrim">
+    <section class="career-modal artwork-setup-modal" role="dialog" aria-modal="true" aria-labelledby="artwork-setup-title" tabindex="-1" @ref="dialog" @onkeydown="HandleKeyDown">
+        <button class="modal-close" type="button" aria-label="@Text.T("Close artwork setup", "关闭素材导入")" @onclick="() => OnClose.InvokeAsync()">×</button>
+        <div class="eyebrow">POWERPACK <span>/</span> @Text.T("LOCAL ARTWORK", "本机素材")</div>
+        <h2 id="artwork-setup-title">@Text.T("Complete your garage", "导入游戏素材")</h2>
+        <ArtworkSettingsPanel SetupMode="true" OnClose="OnClose" />
+    </section>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage Language { get; set; }
+    private ElementReference dialog;
+    private IJSObjectReference? module;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./dialog.js");
+        await module.InvokeVoidAsync("focusModal", dialog);
+    }
+
+    private Task HandleKeyDown(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null) await module.DisposeAsync();
+    }
+}

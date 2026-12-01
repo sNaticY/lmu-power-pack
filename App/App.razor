@@ -1,0 +1,1733 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject IServiceProvider Services
+@inject LMUPowerPack.Persistence.DraftCareerStore Drafts
+@inject LMUPowerPack.Persistence.LmuSettingsStore LmuSettingsStore
+@inject LMUPowerPack.Persistence.LmuRunStore LmuRunStore
+@inject LmuEvidenceStore EvidenceStore
+@inject PracticeResultStore PracticeResults
+@inject LMUPowerPack.Lmu.LmuAutomationCoordinator LmuCoordinator
+@inject LMUPowerPack.Settlement.Career.OfficialCareerCoordinator CareerCoordinator
+@inject CareerSessionController CareerSession
+@inject CareerWeekendOperations WeekendOperations
+@inject LMUPowerPack.App.Ui.Practice.PracticeSessionService PracticeSession
+@inject PlacementSessionService PlacementSession
+@inject LMUPowerPack.App.Ui.Official.OfficialSessionController OfficialSession
+@inject CareerResumeGateway ResumeGateway
+@inject OfficialSaveLoadService SaveLoader
+@inject LMUPowerPack.Telemetry.TelemetryRecordingStore RecordedTelemetry
+@inject LmuConnectionGate Connection
+@inject LMUPowerPack.Artwork.LmuArtworkService Artwork
+@inject LmuGridPreviewCatalog GridPreviews
+@inject LMUPowerPack.Settlement.Content.PlacementContent Placement
+@inject Microsoft.Extensions.Logging.ILogger<App> Logger
+@inject LMUPowerPack.App.Diagnostics.ErrorReportingService ErrorReports
+@inject LMUPowerPack.App.Updates.ReleaseUpdateService Updates
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Persistence
+@using LMUPowerPack.Lmu
+@using LMUPowerPack.App.Components
+@using LMUPowerPack.App.Ui
+@using LMUPowerPack.App.Ui.Career
+@using LMUPowerPack.Settlement.Career
+@using Microsoft.Extensions.Logging
+@using EventId = LMUPowerPack.Domain.EventId
+@using System.Threading
+
+<PageTitle>@Text.T("PowerPack · Career map", "PowerPack · 生涯地图")</PageTitle>
+
+<CascadingValue Name="UiLanguage" Value="@Text.Language">
+<div class="app-shell">
+    <header class="topbar">
+        <a class="brand" href="#map" @onclick="GoMap" aria-label="@Text.T("PowerPack home", "PowerPack 首页")"><img class="brand-mark" src="assets/app-icon/brand-mark.svg" alt="" /><span><strong>POWERPACK</strong><small>@Text.T("CAREER COMPANION", "生涯助手")</small></span></a>
+        <nav class="main-nav" aria-label="@Text.T("Main navigation", "主导航")">
+            <button class="@(page == "map" ? "active" : "")" @onclick="GoMap">@Text.T("Career map", "生涯地图")</button>
+            <button class="@(page == "career" ? "active" : "")" @onclick="GoCareer">@Text.T("Career stats", "生涯统计")</button>
+            <button class="@(page == "results" ? "active" : "")" @onclick="GoResults">@Text.T("Results", "成绩")</button>
+        </nav>
+        <LmuLaunchPanel Busy="@SessionUiBusy" OnOpenSettings="OpenSettings">
+        <section class="gt3-picker @(gt3MenuOpen ? "is-open" : "")" aria-label="@Text.T("Global GT3 car selection", "全局 GT3 赛车选择")">
+            @if (gt3Loading)
+            {
+                <button class="gt3-trigger" type="button" disabled>@Text.T("Loading cars…", "正在加载赛车…")</button>
+            }
+            else
+            {
+                <button @ref="gt3Trigger" id="gt3-car" class="gt3-trigger" type="button" aria-haspopup="listbox" aria-expanded="@(gt3MenuOpen ? "true" : "false")" aria-controls="gt3-car-options" aria-describedby="@(string.IsNullOrEmpty(gt3SelectedId) || !string.IsNullOrEmpty(gt3LoadError) ? "gt3-status" : null)" disabled="@(!Connection.CanUseCatalog || SessionUiBusy || gt3Saving)" @onclick="ToggleGt3Menu" @onkeydown="HandleGt3MenuKeyDown">
+                    <LmuArtworkImage Kind="car" Car="@selectedLmuCar" CssClass="gt3-selected-thumb" />
+                    <span class="gt3-selected-name" title="@SelectedGt3Name">@SelectedGt3Name</span><span aria-hidden="true">⌄</span>
+                </button>
+            }
+            @if (gt3MenuOpen && Connection.CanUseCatalog)
+            {
+                <button class="gt3-dismiss" type="button" aria-label="@Text.T("Close GT3 car menu", "关闭 GT3 赛车菜单")" tabindex="-1" @onmouseenter="EndPointerGt3Option" @onclick="CloseGt3Menu"></button>
+                <div id="gt3-car-options" class="gt3-options" role="listbox" aria-label="@Text.T("GT3 car selection", "GT3 赛车选择")" @onkeydown="HandleGt3MenuKeyDown">
+                    <div class="garage-heading" role="presentation"><span class="eyebrow">@Text.T("YOUR GARAGE / GT3", "你的车库 / GT3")</span><strong>@Text.T("CHOOSE YOUR DRIVE.", "选择你的座驾。")</strong><small>@Text.T("ALL SEASONS", "全部赛季") · @(CurrentSeries is null ? Text.T("event eligibility updates with your selection", "选择后实时更新各站参赛资格") : Text.T("preference for other events; this series keeps its locked car", "用于其他赛事；此系列赛使用已锁定赛车"))</small></div>
+                    @foreach (var car in LiveGarage)
+                    {
+                        var selected = car.Entries.Any(entry => entry.Id == gt3SelectedId);
+                        var selectable = car.Owned && car.Selection is not null;
+                        <button class="gt3-option @(selectable ? "available" : "unavailable") @(InspectedGt3Id == car.Name ? "inspected" : "")" type="button" role="option" aria-selected="@(selected ? "true" : "false")" aria-disabled="@(!selectable ? "true" : "false")" tabindex="0" @onmouseenter="() => InspectGt3(car.Name)" @onmouseleave="() => StopInspectingGt3(car.Name)" @onmousedown="() => BeginPointerGt3Option(car.Name)" @onmouseup="EndPointerGt3Option" @onfocus="() => FocusGt3Option(car.Name)" @onblur="() => BlurGt3Option(car.Name)" @onclick="() => ChooseGt3Async(car.Selection?.Id ?? string.Empty)">
+                            <LmuArtworkImage Kind="car" Car="@car.Selection" CssClass="gt3-option-thumb" />
+                            <span class="gt3-option-name">@car.Name<small>@car.ContentLabel</small></span>
+                            <span class="gt3-option-state">@(car.Owned ? Text.T("OWNED", "已拥有") : Text.T("DLC REQUIRED", "需要 DLC"))</span>
+                            @if (!selectable && InspectedGt3Id == car.Name)
+                            {
+                                <span class="gt3-lock-tooltip" role="tooltip">@(car.Owned ? Text.T("No supported season is available for selection yet.", "目前没有可选择的受支持赛季。") : car.UnavailableHint)</span>
+                            }
+                        </button>
+                    }
+                    <div class="garage-footnote" role="presentation">@Text.T("Choose a car from the event’s season.", "请选择与赛事赛季相符的赛车。")</div>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(gt3LoadError))
+            {
+                <span id="gt3-status" class="gt3-status gt3-error" role="alert">@Show(gt3LoadError)</span>
+            }
+            else if (Connection.CanUseCatalog)
+            {
+                @if (selectedLmuCar is null) { <span id="gt3-status" class="gt3-status">@Text.T("Choose a car to select it in LMU", "选择赛车以在 LMU 中使用")</span> }
+                @if (!string.IsNullOrEmpty(gt3SelectionError)) { <span class="gt3-status gt3-error" role="alert">@Show(gt3SelectionError)</span> }
+            }
+            else
+            {
+                <span id="gt3-status" class="gt3-status">@Text.T("Start LMU to select your car", "启动 LMU 以选择赛车")</span>
+            }
+            @if (CurrentSeries is not null)
+            {
+                <span class="gt3-status">@Text.T("Series car locked: {0}. All rounds and practice use this car, regardless of your garage preference.", "系列赛赛车已锁定：{0}。无论车库偏好如何，所有轮次和练习均使用此车。", SeriesCarName)</span>
+            }
+        </section>
+        </LmuLaunchPanel>
+        @if (careerCard?.Career is { } formalCareer)
+        {
+            <div class="career-summary formal-summary">
+                <div class="summary-person"><span class="avatar">R</span><div><b>@formalCareer.DisplayName</b></div></div>
+                <div class="summary-stat grade"><small>@Text.T("SAFETY", "安全评分")</small><b><span class="license-badge">@formalCareer.Grade</span> @formalCareer.GradeScore.ToString("0.00")</b></div>
+                <div class="summary-stat stars"><small>@Text.T("CLAIMED STARS", "已获星数")</small><b>✦ @CareerClaimedStars</b></div>
+                <div class="career-menu"><button @ref="settingsTrigger" aria-label="@Text.T("Settings", "设置")" title="@Text.T("Settings", "设置")" @onclick="OpenSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.7 3 2.1 1.2 2.9-.9 2 3.4-2.2 2.1v2.4l2.2 2.1-2 3.4-2.9-.9-2.1 1.2-.7 3h-4l-.7-3-2.1-1.2-2.9.9-2-3.4 2.2-2.1v-2.4L2.3 8.7l2-3.4 2.9.9L9.3 5Z"/><circle cx="12" cy="12" r="3.3"/></svg></button></div>
+            </div>
+        }
+        else
+        {
+            <div class="empty-career-actions"><button class="header-create" @onclick="OpenSettings">@Text.T("Career profiles", "生涯档案")</button>
+                <div class="career-menu"><button @ref="settingsTrigger" aria-label="@Text.T("Settings", "设置")" title="@Text.T("Settings", "设置")" @onclick="OpenSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.7 3 2.1 1.2 2.9-.9 2 3.4-2.2 2.1v2.4l2.2 2.1-2 3.4-2.9-.9-2.1 1.2-.7 3h-4l-.7-3-2.1-1.2-2.9.9-2-3.4 2.2-2.1v-2.4L2.3 8.7l2-3.4 2.9.9L9.3 5Z"/><circle cx="12" cy="12" r="3.3"/></svg></button></div>
+            </div>
+        }
+    </header>
+
+    <ErrorReportingSettingsPanel FirstUse="true" />
+    <UpdatePanel Reminder="true" SuppressReminder="@(!loaded || !careerLoaded || settingsOpen || artworkSetupOpen
+        || SessionUiBusy || SessionLoading || loadedSession is not null || sessionChecking || nativeRecoveryConfirming
+        || lmuRun?.IsActive == true || PracticeSession.Current?.IsActive == true || PlacementSession.Current?.IsActive == true)" />
+
+    @if (page != "map" && (practiceBusy || PracticeSession.IsBusy))
+    {
+        <section class="career-action-message" role="status" aria-label="@Text.T("Current Practice operation", "当前练习操作")">
+            <span>@Show(practiceMessage)</span><button type="button" class="text-button" @onclick="CancelPracticeAsync">@Text.T("Cancel current Practice", "取消当前练习")</button>
+        </section>
+    }
+    @if (page != "entry" && PlacementSession.IsBusy)
+    {
+        <section class="career-action-message" role="status"><span>@Text.T("Placement preparation / observation is active. After loading, click Start driving in LMU yourself; no formal results are settled.", "正在准备／监听定级排位赛。加载到监控／车库后，请自行点击“开始驾驶”；此环节不结算正式成绩。")</span><button class="text-button" @onclick="OpenPlacement">@Text.T("View placement", "查看定级")</button><button class="text-button" @onclick="() => PlacementSession.CancelAsync()">@Text.T("Stop observing", "停止监听")</button></section>
+    }
+
+    @if (!string.IsNullOrEmpty(storageError))
+    {
+        <section class="career-inline-warning" role="alert">@Text.T("Legacy draft could not be read and was not changed. Your career profiles are separate.", "无法读取旧版草稿，草稿未被更改。生涯档案单独保存。") @Show(storageError) <span class="storage-path">@Text.T("File:", "文件：") @Drafts.FilePath</span></section>
+    }
+    @if (!loaded || !careerLoaded)
+    {
+        <main class="loading-state"><span class="pulse"></span>@Text.T("Loading local career records…", "正在加载本地生涯记录…")</main>
+    }
+    else if (!string.IsNullOrEmpty(careerLoadError))
+    {
+        <main class="loading-state"><p role="alert">@Show(careerLoadError)</p><button @onclick="ReloadFormalCareerWorkspaceAsync">@Text.T("Retry reading careers", "重试读取生涯")</button></main>
+    }
+    else
+    {
+    if ((page == "map" || mapMounted) && (editorOpen || FormalCareers.Count > 0))
+    {
+        var mapCarAvailability = new Dictionary<(string Season, string? FrozenCar), bool>();
+        <main class="map-layout" hidden="@(page != "map")">
+            <section class="map-stage career-map-stage" aria-label="@Text.T("Career event map", "生涯赛事地图")">
+                <div class="map-viewport" data-prerequisite-edit="@(editorOpen && editingPrerequisites ? "true" : "false")" @ref="mapViewport" aria-label="@Text.T("Drag to pan; use wheel or controls to zoom", "拖动平移；使用滚轮或控件缩放")"><div class="map-world" @ref="mapWorld" style="width:@(MapWorldWidth)px;height:@(MapWorldHeight)px">
+                    <svg class="connections" aria-hidden="true"></svg>
+                    @foreach (var node in MapNodes)
+                    {
+                        var mapEvent = ProjectNode(node);
+                        var appearance = MapAppearance(node, mapEvent, mapCarAvailability);
+                        <div @key="node.Id" class="event-route @(node.Type == EventType.Championship ? "championship-route" : "") @(editingPrerequisites && EditorNode?.Prerequisites.Contains(node.Id) == true ? "prerequisite-selected" : "")" role="group" aria-label="@node.Title" data-event-id="@node.Id" data-prerequisites="@string.Join(",", node.Prerequisites)" data-connection-routes="@ConnectionRouteJson(node)" data-route-completed="@(mapEvent.ClaimedStars > 0 ? "true" : "false")" data-route-unlocked="@(mapEvent.MapRequirementsMet ? "true" : "false")" style="@NodePosition(node)">
+                            <CareerMapSquare Projection="mapEvent" Appearance="appearance" Logo="@node.Logo" Kind="@(node.Type == EventType.Championship ? "SERIES" : "EVENT")" Index="@(Array.FindIndex(VisibleContent.Events, n => n.Id == node.Id) + 1)" IsSelected="@(selectedContentId == node.Id && selectedRoundId is null)" OnSelect="() => SelectMapNode(node.Id)" />
+                            @if (node.Type == EventType.Championship)
+                            {
+                                var rounds = node.Build(VisibleContent.ContentVersion, VisibleContent.RulesVersion).Definition.Stages;
+                                @for (var r = 0; r < rounds.Count; r++)
+                                {
+                                    var round = rounds[r];
+                                    <CareerMapSquare Projection="mapEvent" Round="round" TrackId="@((node.Rounds?[r].Execution ?? node.Execution).TrackAssetId)" TrackName="@(node.Rounds?[r].Venue)" Appearance="MapAppearance(node, mapEvent, mapCarAvailability, round)" Kind="ROUND" Index="@(r + 1)" IsSelected="@(selectedContentId == node.Id && selectedRoundId == round.Id)" OnSelect="() => SelectMapNode(node.Id, round.Id)" />
+                                }
+                            }
+                        </div>
+                    }
+                </div></div>
+                <button class="recenter" @onclick="Recenter">◎ <span>@Text.T("Center selected event", "居中显示所选赛事")</span></button>
+                <div class="map-footer career-map-footer"><div class="legend"><span><i class="key-open">▶</i>@Text.T("Available", "可用")</span><span><i class="key-selected">◎</i>@Text.T("Selected", "选中")</span><span><i class="key-locked">▣</i>@Text.T("Requirements unmet", "条件未满足")</span><span><i class="key-dlc">⊘</i>@Text.T("DLC missing", "DLC 缺失")</span><span><i class="key-completed">✓</i>@Text.T("Completed (≥1 star)", "已完成（≥1 星）")</span><span><i class="key-progress">◷</i>@Text.T("In progress", "进行中")</span><span><i class="key-locked">?</i>@Text.T("Ownership unconfirmed", "所有权待确认")</span></div><p><span role="status"><span class="pulse @(Connection.State.Connected ? "is-connected" : "")"></span> @(Connection.State.Connected ? Text.T("Connected to LMU", "已连接到 LMU") : Text.T("LMU not detected", "未检测到 LMU 运行")) @if (editorOpen && contentDirty) { <span>· @Text.T("Unsaved changes", "更改未保存")</span> }</span> @if (editorOpen) { <span> · @(editingPrerequisites ? Text.T("Click nodes to add or remove prerequisites · drag empty space to pan", "点击节点添加或取消前置 · 拖动空白处可平移") : Text.T("Drag nodes to move · drag empty space to pan", "拖动节点可移动 · 拖动空白处可平移"))</span> }</p><div class="map-controls"><button aria-label="@Text.T("Zoom out", "缩小")" @onclick="() => Zoom(-1)">−</button><span>@zoomPercent%</span><button aria-label="@Text.T("Zoom in", "放大")" @onclick="() => Zoom(1)">+</button></div></div>
+            </section>
+            <aside class="detail-rail">
+                @if (editorOpen)
+                {
+                    <CareerContentEditor Node="EditorNode" Nodes="VisibleContent.Events" EditingPrerequisites="editingPrerequisites" OnTogglePrerequisites="TogglePrerequisiteEditing" FilePath="@ContentFiles.FilePath" Message="@Show(contentMessage)" Busy="@(contentSaving || SessionUiBusy)" Tracks="@Connection.State.Tracks" OnChange="ChangeContentNode" OnAdd="AddContentNode" OnDelete="DeleteContentNode" OnSave="SaveContent" OnReload="ReloadContent" RouteFrom="@SelectedRouteFrom" RouteDrawing="@routeDrawing" OnRouteFrom="SelectRouteFrom" OnToggleRoute="ToggleRouteDrawing" OnUndoRoute="UndoConnectionCell" OnClearRoute="ClearConnectionCells" />
+                }
+                else
+                {
+                @if (careerCard?.Career is { } pendingCareer && pendingCareer.Entry?.IsRated != true)
+                {
+                    <section class="action-card"><h2>@Text.T("Complete your career entry", "完成生涯设置")</h2><p>@Text.T("Confirm a name and initial AI before your next formal weekend. Existing results remain available.", "请在下一个正式赛事周末前确认名称和初始 AI。已有成绩仍可查看。")</p><button class="primary-button" @onclick="OpenPlacement">@Text.T("Placement / initial AI →", "定级 / 初始 AI →")</button></section>
+                }
+                @if (careerCard is { } details)
+                {
+                    var selectedRound = SelectedRoundProjection;
+                    var trackBlockedReason = selectedRound is not null && details.ContentAvailable && Connection.CanUseCatalog
+                        ? CareerUiProjection.WeekendTrackBlockedReason(SelectedContent, selectedRound, Connection.State.Tracks, selectedRoundOnly: true)
+                        : WeekendTrackBlockedReason;
+                    <CareerEventDetail Projection="details" RoundProjection="@selectedRound" Description="@(selectedRoundId is { } roundId ? EditorNode?.Rounds?.FirstOrDefault(round => round.Id == roundId.Value)?.Description : EditorNode?.Description)" DescriptionZh="@(selectedRoundId is { } selectedId ? EditorNode?.Rounds?.FirstOrDefault(round => round.Id == selectedId.Value)?.DescriptionZh : EditorNode?.DescriptionZh)" CanLaunchSelectedRound="@CanLaunchSelectedRound" SeasonCars="@EventSeasonCars" OnSelectRound="round => SelectContent(selectedContentId, round)"
+                        GridPreview="@DisplayedGridPreview"
+                        ConnectionReady="@Connection.CanUseCatalog" CarReady="@SelectedGt3Owned" TrackBlockedReason="@trackBlockedReason"
+                        CanBeginWeekend="@CanBeginSelectedWeekend"
+                        CanManageExistingAttempt="@CanManageExistingAttempt"
+                        SessionBlockedReason="@Show(SessionBlockedReason)" OnStart="StartCareerAsync" OnOpenResume="ContinueCareerAsync"
+                        ResumeBusy="@ResumeUiBusy" ResumeMessage="@Show(continueWeekendMessage)"
+                        StartBusy="@SessionUiBusy" CanSwitchWeekend="@WeekendPermissions.CanSwitchWeekend" ActionMessage="@Show(CareerSessionMessage)"
+                        PracticeEnabled="@PracticeSession.IsEnabled" PracticeBlockedReason="@PracticeBlockedReason"
+                        OnPractice="StartPracticeAsync" PracticeBusy="@(practiceBusy || PracticeSession.IsBusy)"
+                        PracticeMessage="@Show(practiceMessage)" OnCancelPractice="CancelPracticeAsync"
+                        CanViewWeekendSummary="@(formalWorkspace?.Selected?.Audits.Length > 0)" OnViewWeekendSummary="ShowLastWeekendSummaryAsync"
+                        SeriesCarName="@SeriesCarName" OnCloseSeries="OpenCloseAttemptAsync" />
+                    @if (OfficialSession.IsLoading)
+                    {
+                        <button class="text-button" type="button" @onclick="OfficialSession.CancelLoadingAsync">@Text.T("Cancel loading wait", "取消加载等待")</button>
+                    }
+                    @if (CareerSession.IsBusy && CareerSession.State.Operation.StartsWith("dispatch:", StringComparison.Ordinal) && !WatchingWeekend)
+                    {
+                        <button class="text-button" type="button" @onclick="() => CareerSession.PauseObservationAsync(formalWorkspace?.ActiveCareerId)">@Text.T("Cancel loading wait", "取消加载等待")</button>
+                    }
+                }
+                else
+                {
+                    <section class="event-detail career-event-detail"><div class="eyebrow">@Text.T("FORMAL CAREER", "正式生涯")</div><h2>@Text.T("Map unavailable", "地图不可用")</h2><p class="career-inline-warning">@Show(careerLoadError)</p></section>
+                }
+                @if (!string.IsNullOrWhiteSpace(FormalStatusMessage) && careerCard?.Career is not null)
+                {
+                    <p class="career-action-message" role="status">@Show(FormalStatusMessage)</p>
+                }
+                @if (careerCard is null)
+                {
+                    <section class="action-card career-slot-card">
+                        <div class="action-kicker"><span class="action-mark">↗</span> @Text.T("PROFILE", "档案")</div>
+                        <h2>@(careerCard?.FormalCareers.IsDefaultOrEmpty == false ? Text.T("Choose a profile.", "选择档案。") : Text.T("Create your profile.", "创建档案。"))</h2>
+                        <p>@(careerCard?.FormalCareers.IsDefaultOrEmpty == false ? Text.T("Select an existing profile in Settings.", "在设置中选择现有档案。") : Text.T("New profiles begin at R 2.50 with 0 stars.", "新档案从 R 2.50 和 0 星开始。"))</p>
+                        @if (careerCard?.FormalCareers.IsDefaultOrEmpty == false)
+                        {
+                            <button class="primary-button" type="button" @onclick="OpenSettings">@Text.T("Choose profile", "选择档案") <span>→</span></button>
+                        }
+                        else
+                        {
+                            <button class="primary-button" type="button" disabled="@(SessionUiBusy || !careerLoaded || careerCard?.ContentAvailable != true || !string.IsNullOrEmpty(careerLoadError))" @onclick="CreateFormalCareerAsync">@Text.T("Create profile", "创建档案") <span>→</span></button>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(FormalStatusMessage)) { <p class="career-action-message" role="status">@Show(FormalStatusMessage)</p> }
+                        <button class="text-button career-refresh" type="button" disabled="@SessionUiBusy" @onclick="ReloadFormalCareerWorkspaceAsync">@Text.T("Refresh career record", "刷新生涯记录")</button>
+                    </section>
+                }
+                }
+            </aside>
+        </main>
+    }
+    if (!editorOpen && (page == "entry" || FormalCareers.Count == 0))
+    {
+        <main class="career-stats-page">
+            <CareerEntryPanel @key="@(creatingFormal ? "new" : careerCard?.Career?.CareerId.Value)" CreateNew="@(creatingFormal || FormalCareers.Count == 0)" Career="@(careerCard?.Career)" CarReady="@PlacementCarOwned" CarAssetId="@PlacementCarId" ExternalBusy="@(SessionUiBusy && !PlacementSession.IsBusy)" OnCreated="FormalCareerCreatedAsync" OnChanged="ReloadFormalCareerWorkspaceAsync" OnStartPlacement="StartPlacementSessionAsync" OnMap="GoMap" />
+        </main>
+    }
+    else if (page == "career")
+    {
+        <main class="career-stats-page">
+            <CareerStatsPanel Career="@(careerCard?.Career)" ClaimedStars="@CareerClaimedStars" Detail="@(formalWorkspace?.Selected)" />
+        </main>
+    }
+    else if (page == "results")
+    {
+        <main class="session-results-page">
+            @if (careerCard is { } resultProjection)
+            {
+                <CareerResultsPanel Projection="resultProjection" Workspace="formalWorkspace" Run="@lmuRun" Practice="@(PracticeSession.Current is { IsActive: true } livePractice ? livePractice : null)" History="@sessionHistory.Entries" PracticeResults="@practiceResultHistory" Resume="@resumeState" ResultsStorageError="@Show(ResultsHistoryError)" OnSettle="SettleCareerAsync" OnCheckResults="ContinueOfficialObservationAsync" OnRetryLifecycle="RetryCareerLifecycleAsync" SettlementBusy="@SessionUiBusy" CanRetryLifecycle="@CanRetryCareerLifecycle" ActionMessage="@Show(CareerSessionMessage)" OnRefresh="RefreshResultsAsync" OnBack="GoMap" NativeRecovery="@nativeRecoveryPreview" OnPreviewNativeRecovery="PreviewNativeRecoveryAsync" OnRecoverNativeBinding="RecoverNativeBindingAsync" OnCloseAttempt="OpenCloseAttemptAsync" ClosingAttempt="@closingAttempt" />
+                @if (InterruptionWorkspace?.Binding is not null)
+                {
+                    <OfficialInterruptionPanel Workspace="@InterruptionWorkspace" Busy="@ResumeUiBusy" Watching="@WatchingWeekend" ManualChecks="@LmuCoordinator.ManualResultChecks"
+                        Message="@OfficialInterruptionMessage" ResumeMessage="@ResumeInformation"
+                        LoadEnabled="@SaveLoader.IsEnabled" ConnectionReady="@Connection.CanUseCatalog" ConnectionMessage="@Connection.State.Message"
+                        OnRefresh="RefreshOfficialSavesAsync" OnSave="SaveOfficialProgressAsync" OnDnf="ConfirmOfficialDnfAsync"
+                        OnObserve="ObserveOfficialResumeAsync" OnCapture="CaptureOfficialResumeAsync" OnAssess="AssessOfficialFinalityAsync"
+                        OnLoad="LoadOfficialSaveAsync" OnContinue="ContinueOfficialObservationAsync" />
+                }
+            }
+            else
+            {
+                <div class="career-inline-warning" role="alert">@Show(ResultsHistoryError)</div>
+            }
+        </main>
+    }
+    }
+</div>
+
+@if (settingsOpen)
+{
+    <SettingsDialog FormalCareers="FormalCareers" SelectedFormalCareerId="@(careerCard?.Career?.CareerId)" CanChangeFormalCareer="@(careerLoaded && careerCard?.ContentAvailable == true && string.IsNullOrEmpty(careerLoadError) && !SessionUiBusy)" FormalCareerMessage="@Show(FormalStatusMessage)" OnDeleted="ReloadFormalCareerWorkspaceAsync" OnAiChanged="ReloadFormalCareerWorkspaceAsync" OnSelectFormalCareer="SelectFormalCareerAsync" OnCreateFormalCareer="CreateFormalCareerAsync" OnClose="CloseSettings" />
+}
+
+@if (closeAttemptPreview is { } closePreview)
+{
+    <div class="modal-scrim"><section class="career-modal" role="dialog" aria-modal="true" aria-labelledby="close-attempt-title">
+        <h2 id="close-attempt-title">@(closeSeries ? Text.T("Abandon series?", "放弃系列赛？") : Text.T("Abandon weekend?", "放弃赛事周末？"))</h2>
+        <p>@(closePreview.Intent is null ? Text.T("This weekend cannot be closed yet. Check its status in Results.", "目前无法关闭此周末，请在成绩页面查看状态。") : closeSeries ? Text.T("Settled results and points will be kept.", "已结算的成绩和积分会保留。") : Text.T("You will lose the option to continue this weekend. Settled results are kept.", "放弃后无法继续此周末，已结算成绩会保留。"))</p>
+        @if (!string.IsNullOrEmpty(closeAttemptError)) { <p class="form-error" role="alert">@Show(closeAttemptError)</p> }
+        @if (closePreview.Intent is not null)
+        {
+            <button class="primary-button modal-submit" disabled="@closingAttempt" @onclick="ConfirmCloseAttemptAsync">@(closingAttempt ? Text.T("Please wait…", "请稍候…") : pendingRestartWeekend is not null ? Text.T("Abandon and start", "放弃并开始") : Text.T("Abandon", "放弃"))</button>
+        }
+        @if (!string.IsNullOrEmpty(closePreview.Reason)) { <p>@Show(closePreview.Reason)</p> }
+        @if (closePreview.Intent is null || pendingRestartWeekend is not null) { <button class="text-button" type="button" disabled="@closingAttempt" @onclick="OpenPreviousResultsAsync">@Text.T("View results", "查看成绩")</button> }
+        <button class="text-button" type="button" disabled="@closingAttempt" @onclick="() => closeAttemptPreview = null">@Text.T("Cancel", "取消")</button>
+    </section></div>
+}
+
+@if (page == "map" && weekendSummary is { } summary && summary.CareerId == formalWorkspace?.SelectedCareerId
+    && !artworkSetupOpen && !settingsOpen && closeAttemptPreview is null && string.IsNullOrEmpty(sessionDialog)
+    && sessionHandoff.Notice is null)
+{
+    <CareerWeekendSummaryDialog Summary="summary" OnClose="CloseWeekendSummary" />
+}
+
+@if (!string.IsNullOrWhiteSpace(sessionDialog) && closeAttemptPreview is null)
+{
+    <div class="modal-scrim"><section class="career-modal" role="alertdialog" aria-modal="true" aria-labelledby="session-dialog-title"><h2 id="session-dialog-title">@Text.T("Session operation needs attention", "赛事操作未完成")</h2><p>@Show(sessionDialog)</p><button class="primary-button" type="button" @onclick='() => sessionDialog = ""'>@Text.T("OK", "确定")</button></section></div>
+}
+@if (sessionHandoff.Notice is { } checkNotice)
+{
+    <SessionCheckDialog Notice="checkNotice" SettlementPending="@sessionChecking" OnViewResults="() => DismissSessionCheckAsync(true)" OnClose="() => DismissSessionCheckAsync(false)" />
+}
+else if (SessionPreparing)
+{
+    <div class="modal-scrim session-handoff-scrim">
+        <section class="career-modal session-handoff" role="dialog" aria-modal="true" aria-busy="true" aria-labelledby="session-loading-title" tabindex="-1" @ref="sessionLoadingElement">
+            <span class="eyebrow">LE MANS ULTIMATE</span>
+            <h2 id="session-loading-title" role="status" aria-live="polite">@SessionLoadingTitle</h2>
+            <p>@Text.T("Preparing your session settings and loading LMU. Please wait.", "正在准备比赛设置并加载 LMU，请稍候。")</p>
+        </section>
+    </div>
+}
+else if (sessionHandoff.GameLoading || loadedSession is not null)
+{
+    <div class="modal-scrim session-handoff-scrim">
+        <section class="career-modal session-handoff" role="dialog" aria-modal="true" aria-labelledby="session-handoff-title" tabindex="-1" @ref="sessionHandoffElement">
+            <span class="eyebrow">LE MANS ULTIMATE</span>
+            <h2 id="session-handoff-title">@(sessionHandoff.CheckingStoredWeekend ? Text.T("Check weekend status", "检查赛事周末状态") : SessionLoading ? Text.T("Session loading · switch to LMU", "赛事正在加载，请切换至 LMU") : sessionHandoff.ContinueNeedsVerification ? Text.T("Saved weekend · check status", "已存赛事周末 · 检查状态") : Text.T("Session loaded · switch to LMU", "赛事已加载，请切换至 LMU"))</h2>
+            <p>@(sessionHandoff.CheckingStoredWeekend
+                ? Text.T("PowerPack checks this weekend for matching results and saved progress.", "PowerPack 会检查本赛事周末的匹配成绩和存档进度。")
+                : sessionHandoff.ContinueNeedsVerification
+                ? Text.T("If you have finished or saved and exited in LMU, check the weekend's status below. If you are at the pit garage, click Drive yourself when ready.", "如果已在 LMU 跑完或保存退出，请在下方检查状态。如果仍在维修区车库，请在准备好后手动点击“开始驾驶”。")
+                : Text.T("Once LMU finishes loading, click Drive yourself. While you play, the app waits here. When you finish or exit the session, return and check its status.", "等待 LMU 加载完成后，请手动点击“开始驾驶”。比赛期间 App 会在此等待；跑完或退出赛事后，返回这里检查状态。"))</p>
+            <p class="session-handoff-note">@(!sessionHandoff.CheckingStoredWeekend && (sessionHandoff.Pending ?? loadedSessionKind) is SessionLaunchSource.Formal or SessionLaunchSource.ContinueFormal
+                ? Text.T("After you finish, click I'm done to check your results and settle them automatically.", "完赛后点击「我已跑完」，PowerPack 会检查成绩并自动结算。")
+                : Text.T("Check here for your result or saved progress.", "在这里检查成绩或存档进度。"))</p>
+            @if (!string.IsNullOrEmpty(sessionCheckMessage)) { <p class="session-check-message" role="status">@sessionCheckMessage</p> }
+            <button class="primary-button modal-submit" type="button" disabled="@(SessionLoading || sessionChecking || SessionUiBusy)" @onclick="CheckLoadedSessionAsync">@(sessionChecking ? Text.T("Checking…", "正在检查…") : Text.T("I'm done · check status", "我已跑完，检查状态"))</button>
+            <button class="text-button" type="button" disabled="@(SessionLoading || sessionChecking || SessionUiBusy)" @onclick="AbandonLoadedSessionAsync">@(sessionHandoff.CheckingStoredWeekend ? Text.T("Close status check", "关闭状态检查") : Text.T("Abandon this wait", "放弃本次等待"))</button>
+        </section>
+    </div>
+}
+@if (artworkSetupOpen)
+{
+    <ArtworkSetupDialog OnClose="CloseArtworkSetupAsync" />
+}
+</CascadingValue>
+
+@code {
+    #nullable enable
+    /// <summary>Display-only translation of a cached/service message; never assigned back or used for decisions.</summary>
+    private string Show(string? message) => UiMessageText.Translate(message, Text.Language);
+    /// <summary>Existing inline status slot: user action results plus recoverable background refresh diagnostics.</summary>
+    private string FormalStatusMessage => string.Join(" ", new[] { formalActionMessage, backgroundRefreshError }
+        .Where(message => !string.IsNullOrWhiteSpace(message)));
+    private string CurrentCareerIdText => formalWorkspace?.SelectedCareerId?.Value ?? "none";
+    private string CurrentAttemptIdText => formalWorkspace?.Selected?.Binding is { } binding
+        ? binding.AttemptId.Value : "none";
+
+    private string page = "map", storageError = "";
+    private bool loaded, settingsOpen, creatingFormal, artworkSetupOpen;
+    private CareerWorkspace? formalWorkspace;
+    private int CareerClaimedStars => CareerUiProjection.TotalClaimedStars(formalWorkspace);
+    private CareerEventCardView? careerCard;
+    private readonly CareerWeekendSummaryNotices weekendNotices = new();
+    private CareerWeekendSummary? weekendSummary;
+    private bool careerLoaded, enrollmentBusy, mapMounted;
+    private string careerLoadError = "", formalActionMessage = "";
+    private string backgroundRefreshError = "", backgroundRefreshOperation = "", lastRefreshFailureSignature = "";
+    private int workspaceIdentityEpoch;
+    private readonly CancellationTokenSource connectionCancellation = new();
+    private Task connectionMonitor = Task.CompletedTask;
+    private bool disposed;
+    private bool practiceBusy;
+    private string practiceMessage = "";
+    private Task practiceTask = Task.CompletedTask;
+    private CancellationTokenSource? practiceCancellation;
+    private string PracticeBlockedReason => !PracticeSession.IsEnabled
+        ? Text.T("Practice is disabled by the central dispatch capability. One-shot only: no saved progress or resume.", "中央调度功能已禁用练习。练习为单次会话：不保存进度，也无法继续。")
+        : !Connection.CanUseCatalog ? Text.T("Start LMU to begin practice.", "启动 LMU 以开始练习。")
+        : Text.T("Practice does not affect your safety rating or stars.", "练习不影响安全评分或星数。");
+    private LMUPowerPack.App.Ui.Official.OfficialWorkspace? InterruptionWorkspace =>
+        OfficialSession.State.Workspace is { } workspace && workspace.SelectedCareerId == careerCard?.Career?.CareerId
+        && workspace.Binding?.AttemptId == careerCard?.Detail?.Binding?.AttemptId ? workspace : null;
+    private string OfficialInterruptionMessage => string.IsNullOrEmpty(OfficialSession.Error)
+        ? OfficialSession.Message : OfficialSession.Error;
+    private string sessionDialog = "";
+    private bool continuingWeekend;
+    private string continueWeekendMessage = "";
+    private CareerResumeState resumeState = CareerResumeState.Unchecked;
+    private CareerResumeObservation? resumeObservation;
+    private string ResumeInformation => resumeObservation is { } observation
+        && observation.CareerId == careerCard?.Career?.CareerId
+        && observation.AttemptId == careerCard?.Detail?.Binding?.AttemptId
+            ? Text.T("Save availability: {0} Run identity: {1} · {2} · {3}", "存档可用性：{0} 运行身份：{1} · {2} · {3}",
+                UiMessageText.Translate(resumeState.Reason, Text.Language),
+                UiMessageText.ResumeStatusLabel(observation.Status, Text.Language),
+                observation.RunId ?? Text.T("none", "无"),
+                UiMessageText.Translate(observation.Reason, Text.Language))
+            : Text.T("Save availability: {0} Run identity has not been checked for this attempt.", "存档可用性：{0} 尚未检查此尝试的运行身份。",
+                UiMessageText.Translate(resumeState.Reason, Text.Language));
+    private LmuSettings? lmuSettings;
+    private LmuRun? lmuRun;
+    private string lmuStorageError = "";
+    private LmuSessionHistory sessionHistory = new([], "");
+    private IReadOnlyList<PracticeResultSummary> practiceResultHistory = [];
+    private string practiceHistoryError = "";
+    private string ResultsHistoryError => string.Join(" ", new[] { lmuStorageError, sessionHistory.Warning, careerLoadError, practiceHistoryError, backgroundRefreshError }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    private int zoomPercent = 100;
+    private LmuAsset? selectedLmuCar;
+    private string gt3SelectedId = "", gt3LoadError = "", gt3SelectionError = "", hoveredGt3Id = "", focusedGt3Id = "";
+    private bool gt3Loading = true, gt3Saving, gt3MenuOpen, gt3PointerFocus;
+    private ElementReference mapViewport, mapWorld, gt3Trigger, settingsTrigger;
+    private IJSObjectReference? mapModule;
+    private int MapWorldWidth => (int)Math.Max(1280, Math.Max(VisibleContent.Events.Max(n => n.X + (n.Type == EventType.Championship ? 112 * (1 + (n.Rounds?.Length > 0 ? n.Rounds.Length : 1)) : 112)) + 128,
+        VisibleRouteCells.Select(c => (c.Column + 2) * 112d).DefaultIfEmpty(0).Max()));
+    private int MapWorldHeight => (int)Math.Max(600, Math.Max(VisibleContent.Events.Max(n => n.Y) + 240,
+        VisibleRouteCells.Select(c => (c.Row + 2) * 112d).DefaultIfEmpty(0).Max()));
+    private IReadOnlyList<CareerSummary> FormalCareers => careerCard?.FormalCareers.ToArray() ?? Array.Empty<CareerSummary>();
+    private bool SessionUiBusy => WeekendPermissions.SessionUiBusy;
+    private bool WatchingWeekend => CareerSession.IsBusy && CareerSession.State.Operation.StartsWith("dispatch:", StringComparison.Ordinal)
+        && lmuRun?.Status is LmuRunStatus.AwaitingResult or LmuRunStatus.Interrupted or LmuRunStatus.PendingReview or LmuRunStatus.EvidenceCaptured;
+    private bool ResumeUiBusy => WeekendPermissions.ResumeUiBusy;
+    private bool CanManageExistingAttempt => WeekendPermissions.CanManageExistingAttempt;
+    private CareerWeekendPermissions WeekendPermissions => CareerWeekendPermissions.Evaluate(
+        enrollmentBusy, CareerSession.IsBusy, CareerSession.State.Operation, OfficialSession.IsBusy,
+        practiceBusy, PracticeSession.IsBusy, PlacementSession.IsBusy, gt3Saving, nativeRecoveryChecking,
+        closingAttempt, WatchingWeekend, formalWorkspace?.ActiveCareerId is not null,
+        careerCard?.IsEnrolled == true && careerCard.Series is not null && careerCard.Detail?.Binding is null);
+    private CloseAttemptPreview? closeAttemptPreview;
+    private CareerReadiness? qualifyingReadiness;
+    private bool closingAttempt, closeSeries;
+    private CareerId? closeAttemptCareerId;
+    private FrozenWeekendIntent? pendingRestartWeekend;
+    private string closeAttemptError = "", closeAttemptMessage = "";
+    private NativeBindingRecoveryPreview? nativeRecoveryPreview;
+    private bool nativeRecoveryChecking, nativeRecoveryConfirming;
+    private bool HasUsableSaveFor(CareerEventCardView card) => card.IsEnrolled && resumeState.HasMatchedSave
+        && resumeState.CareerId == card.Career?.CareerId
+        && resumeState.AttemptId == card.Detail?.Binding?.AttemptId;
+    private string WeekendTrackBlockedReason => Connection.CanUseCatalog && careerCard is { ContentAvailable: true } card
+        ? CareerUiProjection.WeekendTrackBlockedReason(SelectedContent, card, Connection.State.Tracks) : "";
+    private bool CanBeginSelectedWeekend => CanLaunchSelectedRound
+        && CareerUiProjection.CanBeginWeekend(formalWorkspace, careerCard, WeekendTrackBlockedReason);
+    private string SessionBlockedReason => !Connection.CanUseCatalog ? "Start LMU to begin a session."
+        : WeekendTrackBlockedReason is { Length: > 0 } blocked ? blocked
+        : !SelectedGt3Owned ? CurrentSeries is not null ? "The series' locked GT3 is not available in this season's LMU garage." : "Choose an owned GT3 from this event's season using GT3 CAR above."
+        : careerCard is { IsEnrolled: false, MapRequirementsMet: false, Career: not null } locked ? locked.EnrollmentBlockedReason
+        : careerCard?.StartBlockedReason ?? "No formal career is selected.";
+    private CareerSeriesView? CurrentSeries => formalWorkspace?.Selected is { } selected
+        && selected.Summary.ActiveEventId?.Value == selectedContentId ? selected.Series : null;
+    private string SessionCarId => CareerUiProjection.SessionCarFor(CurrentSeries,
+        LmuGarageProjection.ResolveForSeason(Connection.State.Cars, gt3SelectedId, SelectedContent.Execution.Season)?.Id ?? gt3SelectedId);
+    private string PlacementSeason => Placement.Content?.Execution.Season ?? "";
+    private string PlacementCarAssetId => Placement.Content?.Execution.CarAssetId ?? "";
+    private string PlacementCarId => LmuGarageProjection.ResolveForSeason(Connection.State.Cars,
+        gt3SelectedId, PlacementSeason)?.Id ?? gt3SelectedId;
+    private bool PlacementCarOwned => Connection.CanUseCatalog && LmuGarageProjection.IsOwnedInSeason(
+        Connection.State.Cars, PlacementCarId, PlacementSeason);
+    private string SeriesCarName => Connection.State.Cars.FirstOrDefault(car => car.Id == CurrentSeries?.LockedCarAssetId) is { } car
+        ? car.Names.LastOrDefault() ?? car.Name : CurrentSeries?.LockedCarAssetId ?? "";
+    private IReadOnlyList<LmuGarageCar> LiveGarage => LmuGarageProjection.BuildAll(Connection.State.Cars,
+        gt3SelectedId, page == "entry" || FormalCareers.Count == 0 ? PlacementSeason : SelectedContent.Execution.Season,
+        page == "entry" || FormalCareers.Count == 0 ? PlacementCarAssetId : SelectedContent.Execution.CarAssetId);
+    private IReadOnlyList<LmuGarageCar> EventSeasonCars => LmuGarageProjection.Build(Connection.State.Cars,
+        gt3SelectedId, SelectedRoundProjection?.Season ?? careerCard?.Season ?? SelectedContent.Execution.Season, SelectedContent.Execution.CarAssetId);
+    private bool SelectedGt3Owned => Connection.CanUseCatalog && LmuGarageProjection.IsOwnedInSeason(
+        Connection.State.Cars, SessionCarId, SelectedContent.Execution.Season);
+    private string SelectedGt3Name => selectedLmuCar is null ? Text.T("Choose a GT3 car", "选择 GT3 赛车")
+        : selectedLmuCar.Names.LastOrDefault() ?? selectedLmuCar.Name;
+    private string InspectedGt3Id => string.IsNullOrEmpty(hoveredGt3Id) ? focusedGt3Id : hoveredGt3Id;
+    private void InspectGt3(string id) => hoveredGt3Id = id;
+    private void StopInspectingGt3(string id) { if (hoveredGt3Id == id) hoveredGt3Id = ""; }
+    private void BeginPointerGt3Option(string id) { gt3PointerFocus = true; hoveredGt3Id = id; focusedGt3Id = ""; }
+    private void EndPointerGt3Option() => gt3PointerFocus = false;
+    private void FocusGt3Option(string id)
+    {
+        if (gt3PointerFocus) return;
+        // A keyboard/programmatic focus change supersedes a pointer hover that may be stale
+        // (for example after browser automation scrolls or focuses an off-screen option).
+        focusedGt3Id = id;
+        hoveredGt3Id = "";
+    }
+    private void BlurGt3Option(string id) { if (focusedGt3Id == id) focusedGt3Id = ""; }
+    private void ToggleGt3Menu()
+    {
+        if (SessionUiBusy) return;
+        if (gt3MenuOpen) { CloseGt3Menu(); return; }
+        if (disposed || !Connection.CanUseCatalog || SessionUiBusy) return;
+        gt3MenuOpen = true;
+        hoveredGt3Id = ""; focusedGt3Id = ""; gt3PointerFocus = false;
+    }
+    private void CloseGt3Menu() { gt3MenuOpen = false; hoveredGt3Id = ""; focusedGt3Id = ""; gt3PointerFocus = false; }
+    private async Task HandleGt3MenuKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape" && gt3MenuOpen)
+        {
+            CloseGt3Menu();
+            await gt3Trigger.FocusAsync();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        artworkSetupOpen = !Artwork.HasCompletedImport;
+        Text.Changed += LanguageChanged;
+        LmuCoordinator.Changed += LmuRunChanged;
+        CareerSession.Changed += CareerSessionChanged;
+        PracticeSession.Changed += PracticeChanged;
+        PlacementSession.Changed += PlacementChanged;
+        OfficialSession.Changed += OfficialChanged;
+        loadingHandoff = Services.GetService(typeof(LMUPowerPack.Lmu.NativeContext.LmuRestLoadingHandoff)) as LMUPowerPack.Lmu.NativeContext.LmuRestLoadingHandoff;
+        if (loadingHandoff is not null) loadingHandoff.LoadingStarted += SessionGameLoadingStarted;
+        Connection.Changed += ConnectionChanged;
+        connectionMonitor = MonitorConnectionAsync(connectionCancellation.Token);
+        updateMonitor = MonitorUpdatesAsync(connectionCancellation.Token);
+        await Task.WhenAll(ReloadWorkspace(), InitializeLmuAsync());
+        await LoadFormalCareerWorkspaceAsync();
+        await RefreshResumeAsync();
+        await LoadInterruptionWorkspaceAsync();
+        // Only completed, native-bound recordings trigger offline result recovery. An idle
+        // saved weekend without a completed recording must keep its load lease available.
+        await ObserveRefreshAsync("Recorded weekend recovery", TryRecoverRecordedWeekendAsync);
+    }
+
+    private Task updateMonitor = Task.CompletedTask;
+
+    private async Task MonitorUpdatesAsync(CancellationToken ct)
+    {
+        if (!Updates.NetworkAllowed) return;
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        do
+        {
+            await Updates.CheckAsync(manual: false, ct);
+            if (Updates.View.ShowReminder && !disposed) await InvokeAsync(StateHasChanged);
+        }
+        while (await timer.WaitForNextTickAsync(ct));
+    }
+
+    private void LanguageChanged() => _ = InvokeAsync(StateHasChanged);
+
+    /// <summary>
+    /// Observes one named view refresh. Shutdown cancellation and a detached renderer stay silent;
+    /// any other failure is logged and reported in the existing inline status slot. The last valid
+    /// data is kept, and a refresh failure is never presented as a business operation result.
+    /// </summary>
+    private async Task ObserveRefreshAsync(string operation, Func<Task> refresh)
+    {
+        if (disposed) return;
+        try
+        {
+            await InvokeAsync(refresh);
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception) when (disposed) { }
+        catch (Exception ex)
+        {
+            await ReportRefreshFailureAsync(operation, ex);
+        }
+    }
+
+    private async Task ReportRefreshFailureAsync(string operation, Exception ex)
+    {
+        if (IsRefreshFailureDisplayed(operation, ex)) return;
+        try
+        {
+            await InvokeAsync(() =>
+            {
+                if (disposed) return;
+                SetRefreshFailure(operation, ex);
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception) when (disposed) { }
+        catch (Exception rendererFailure)
+        {
+            Logger.LogError(rendererFailure,
+                "A background refresh failure could not be displayed. Operation: {Operation}.", operation);
+        }
+    }
+
+    // Repeated identical failures (for example a normal offline game probed every two seconds)
+    // keep one log entry instead of flooding the log with the same exception.
+    private static string RefreshFailureSignature(string operation, Exception ex) =>
+        operation + "|" + ex.GetType().FullName + "|" + ex.Message;
+
+    private static string RefreshFailureMessage(string operation, Exception ex) =>
+        $"{operation} could not be refreshed; showing the last valid data. Retry the action to try again. {ex.Message}";
+
+    private bool IsRefreshFailureDisplayed(string operation, Exception ex) =>
+        string.Equals(backgroundRefreshOperation, operation, StringComparison.Ordinal)
+        && string.Equals(backgroundRefreshError, RefreshFailureMessage(operation, ex), StringComparison.Ordinal);
+
+    private void LogRefreshFailure(string operation, Exception ex)
+    {
+        var signature = RefreshFailureSignature(operation, ex);
+        if (string.Equals(signature, lastRefreshFailureSignature, StringComparison.Ordinal)) return;
+        lastRefreshFailureSignature = signature;
+        Logger.LogError(ex,
+            "Background refresh failed. Operation: {Operation}; career: {CareerId}; attempt: {AttemptId}.",
+            operation, CurrentCareerIdText, CurrentAttemptIdText);
+    }
+
+    private void SetRefreshFailure(string operation, Exception ex)
+    {
+        if (IsRefreshFailureDisplayed(operation, ex)) return;
+        LogRefreshFailure(operation, ex);
+        backgroundRefreshOperation = operation;
+        backgroundRefreshError = RefreshFailureMessage(operation, ex);
+    }
+
+    private void ClearRefreshFailure(string operation)
+    {
+        if (!string.Equals(backgroundRefreshOperation, operation, StringComparison.Ordinal)) return;
+        backgroundRefreshOperation = "";
+        backgroundRefreshError = "";
+        lastRefreshFailureSignature = "";
+    }
+
+    private async Task ClearRefreshFailureAsync(string operation)
+    {
+        if (!string.Equals(backgroundRefreshOperation, operation, StringComparison.Ordinal)) return;
+        try
+        {
+            await InvokeAsync(() =>
+            {
+                if (disposed) return;
+                ClearRefreshFailure(operation);
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception) when (disposed) { }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "A background refresh diagnostic could not be cleared. Operation: {Operation}.", operation);
+        }
+    }
+
+    // A diagnostic belongs to the identity that produced it; a new selection starts clean.
+    private void ClearAllRefreshFailures()
+    {
+        backgroundRefreshOperation = "";
+        backgroundRefreshError = "";
+        lastRefreshFailureSignature = "";
+    }
+
+    // A manual career read keeps the last valid view. A blocking read prompt is only produced by
+    // the startup read when no valid data exists; manual retries add a non-blocking diagnostic.
+    private void ReportFormalCareerReadFailure(string context, Exception ex)
+    {
+        ErrorReports.Capture(LMUPowerPack.App.Diagnostics.ErrorReportCode.CareerReadFailed, ex);
+        if (formalWorkspace is not null) careerLoadError = "";
+        SetRefreshFailure("Career records", ex);
+        if (formalWorkspace is null)
+            Logger.LogInformation("Formal career read failed with no valid view loaded ({Context}); any startup blocking prompt is retained.", context);
+    }
+
+    // The currently applied selection, not the request start time, decides whether an async read
+    // still applies.
+    private bool IsCurrentWorkspaceSelection(int epoch, CareerId? careerId) =>
+        !disposed && epoch == workspaceIdentityEpoch
+        && (formalWorkspace?.SelectedCareerId is null || formalWorkspace.SelectedCareerId == careerId);
+
+    private async Task MonitorConnectionAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (PauseBackgroundSessionChecks)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(2), ct);
+                    continue;
+                }
+                await Connection.CheckAsync(ct: ct);
+                if (disposed) return;
+                // Normal disconnects are reported by the gate, not as repeated monitor failures.
+                await ClearRefreshFailureAsync("LMU connection monitor");
+                await InvokeAsync(async () =>
+                {
+                    await RefreshSelectedGt3Async();
+                    if (page == "map" && formalWorkspace?.Selected?.Execution is not null)
+                    {
+                        var previous = resumeState;
+                        await RefreshResumeAsync();
+                        if (!disposed && previous != resumeState)
+                            StateHasChanged();
+                    }
+                    await TryRecoverRecordedWeekendAsync();
+                });
+                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception) when (disposed) { return; }
+            catch (Exception ex)
+            {
+                await ReportRefreshFailureAsync("LMU connection monitor", ex);
+                try { await Task.Delay(TimeSpan.FromSeconds(2), ct); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            }
+        }
+    }
+    private void ConnectionChanged(object? sender, EventArgs e) => _ = ObserveRefreshAsync("LMU connection", async () =>
+    {
+        if (disposed) return;
+        if (!Connection.CanUseCatalog) CloseGt3Menu();
+        else await RefreshResumeAsync();
+        if (!disposed) StateHasChanged();
+    });
+    private async Task RefreshResumeAsync()
+    {
+        var careerId = careerCard?.Career?.CareerId;
+        var attemptId = careerCard?.Detail?.Binding?.AttemptId;
+        if (careerId is null || formalWorkspace?.Selected?.Execution is null)
+        {
+            resumeState = CareerResumeState.Unchecked;
+            if (careerCard is not null) careerCard = careerCard with { HasUsableSave = false };
+            return;
+        }
+        // Keep the last checked state while refreshing the same attempt; a transient read failure
+        // is reported separately and is not an authorization or submission result.
+        if (resumeState.CareerId != careerId || resumeState.AttemptId != attemptId)
+        {
+            resumeState = CareerResumeState.Unchecked;
+        }
+        try
+        {
+            var result = await CareerCoordinator.GetResumeStateAsync(careerId.Value, connectionCancellation.Token);
+            if (!disposed && careerCard is { } current && current.Career?.CareerId == careerId
+                && current.Detail?.Binding?.AttemptId == attemptId)
+            {
+                resumeState = result;
+                careerCard = current with { HasUsableSave = HasUsableSaveFor(current) };
+                ClearRefreshFailure("Save availability");
+            }
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (careerCard?.Career?.CareerId == careerId && careerCard?.Detail?.Binding?.AttemptId == attemptId)
+            {
+                SetRefreshFailure("Save availability", ex);
+            }
+        }
+    }
+
+    private async Task LoadFormalCareerWorkspaceAsync()
+    {
+        try
+        {
+            await CareerCoordinator.DiscardFailedStartsAsync(connectionCancellation.Token);
+            SetFormalWorkspace(await CareerCoordinator.LoadAsync());
+            careerLoadError = "";
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Formal career workspace could not be loaded during startup.");
+            ErrorReports.Capture(LMUPowerPack.App.Diagnostics.ErrorReportCode.CareerReadFailed, ex);
+            formalWorkspace = null;
+            careerCard = null;
+            careerLoadError = $"Formal career data could not be read. No formal career was changed. {ex.Message}";
+        }
+        finally { careerLoaded = true; }
+    }
+
+    private void SetFormalWorkspace(CareerWorkspace workspace)
+    {
+        var previousCareer = formalWorkspace?.SelectedCareerId;
+        var previousAttempt = formalWorkspace?.Selected?.Binding?.AttemptId;
+        var identityChanged = previousCareer != workspace.SelectedCareerId
+            || previousAttempt != workspace.Selected?.Binding?.AttemptId;
+        if (identityChanged)
+        {
+            workspaceIdentityEpoch++;
+            ClearAllRefreshFailures();
+        }
+        if (previousCareer != workspace.SelectedCareerId && workspace.Selected?.Summary.ActiveEventId is { } activeEvent)
+            selectedContentId = activeEvent.Value;
+        if (workspace.Selected is { Summary.SyntheticFixture: false } detail)
+            weekendNotices.Observe(detail);
+        if (previousCareer != workspace.SelectedCareerId) weekendSummary = null;
+        if (identityChanged) nativeRecoveryPreview = null;
+        formalWorkspace = workspace;
+        qualifyingReadiness = null;
+        if (!VisibleContent.Events.Any(n => n.Id == selectedContentId)) selectedContentId = VisibleContent.Events[0].Id;
+        careerCard = ProjectNode(VisibleContent.Events.Single(n => n.Id == selectedContentId));
+        _ = ObserveRefreshAsync("Qualifying readiness", () => RefreshQualifyingReadinessAsync(workspace));
+    }
+
+    private async Task RefreshQualifyingReadinessAsync(CareerWorkspace workspace)
+    {
+        if (workspace.Selected is not { Binding: { } binding, Execution: not null } detail) return;
+        var qualifying = binding.Sessions.FirstOrDefault(session => session.Kind == SessionKind.Qualifying);
+        if (qualifying is null) return;
+        try
+        {
+            var readiness = await CareerCoordinator.GetReadinessAsync(detail.Summary.CareerId, binding.AttemptId,
+                qualifying.SessionId, connectionCancellation.Token);
+            await InvokeAsync(() =>
+            {
+                if (disposed || !ReferenceEquals(formalWorkspace, workspace)) return;
+                qualifyingReadiness = readiness;
+                ClearRefreshFailure("Qualifying readiness");
+                careerCard = ProjectNode(VisibleContent.Events.Single(n => n.Id == selectedContentId));
+                StateHasChanged();
+            });
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            // Normal settlement remains available; a later refresh can retry readiness.
+            if (!disposed && ReferenceEquals(formalWorkspace, workspace))
+            {
+                SetRefreshFailure("Qualifying readiness", ex);
+                StateHasChanged();
+            }
+        }
+    }
+
+    private string CareerSessionMessage => practiceBusy || PracticeSession.IsBusy ? ""
+        : !string.IsNullOrEmpty(closeAttemptMessage) ? closeAttemptMessage
+        : CareerSession.State.Workspace?.SelectedCareerId != formalWorkspace?.SelectedCareerId ? ""
+        : !string.IsNullOrEmpty(CareerSession.State.Error) ? CareerSession.State.Error
+        : CareerSession.State.Message;
+    private bool CanRetryCareerLifecycle => formalWorkspace?.Selected is { Binding: { } binding } detail
+        && CareerCoordinator.HasPendingLifecycle(detail.Summary.CareerId, binding.AttemptId);
+    private void CareerSessionChanged(object? sender, EventArgs e) =>
+        _ = ObserveRefreshAsync("Career records", ApplyCareerSessionChangeAsync);
+
+    private async Task ApplyCareerSessionChangeAsync()
+    {
+        if (disposed) return;
+        try
+        {
+            var state = CareerSession.State;
+            if (!closingAttempt && state.Workspace is { } sessionWorkspace)
+            {
+                // Capture the identity before the read; a selection made while it runs wins.
+                var requestedCareer = formalWorkspace?.SelectedCareerId ?? sessionWorkspace.SelectedCareerId;
+                var epoch = workspaceIdentityEpoch;
+                try
+                {
+                    var workspace = await CareerCoordinator.LoadAsync(requestedCareer, connectionCancellation.Token);
+                    if (IsCurrentWorkspaceSelection(epoch, requestedCareer))
+                    {
+                        SetFormalWorkspace(workspace);
+                        ClearRefreshFailure("Career records");
+                    }
+                }
+                catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    if (IsCurrentWorkspaceSelection(epoch, requestedCareer)) SetRefreshFailure("Career records", ex);
+                }
+            }
+            if (!closingAttempt && !CareerSession.IsBusy)
+            {
+                try { lmuRun = await LmuRunStore.LoadAsync(connectionCancellation.Token); ClearRefreshFailure("LMU run"); }
+                catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+                catch (Exception ex) { SetRefreshFailure("LMU run", ex); }
+                if (nativeRecoveryConfirming)
+                {
+                    nativeRecoveryConfirming = false;
+                    if (CareerSession.State.Outcome is CareerOperationStatus.Succeeded or CareerOperationStatus.Replayed)
+                    {
+                        try { lmuRun = await LmuRunStore.LoadAsync(connectionCancellation.Token); }
+                        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+                        catch (Exception ex) { SetRefreshFailure("LMU run", ex); }
+                        nativeRecoveryPreview = null;
+                    }
+                }
+                await RefreshResumeAsync();
+                await LoadInterruptionWorkspaceAsync();
+                if (!CareerSession.State.ManualResultCheck)
+                {
+                    if (!string.IsNullOrWhiteSpace(CareerSession.State.Error)) sessionDialog = CareerSession.State.Error;
+                    else if (CareerSession.State.Outcome is CareerOperationStatus.Blocked or CareerOperationStatus.Conflict)
+                        sessionDialog = CareerSession.State.Message;
+                }
+                if (page == "map") await ShowPendingWeekendSummaryAsync();
+            }
+        }
+        catch (Exception ex) { SetRefreshFailure("Career records", ex); }
+        finally
+        {
+            if (!CareerSession.IsBusy && !enrollmentBusy && !closingAttempt)
+            {
+                if ((LmuCoordinator.Current ?? lmuRun) is { } run) ObserveLoadedSession(run, SessionLaunchSource.Formal);
+                sessionHandoff.FinishLoading(SessionLaunchSource.Formal);
+            }
+            if (!disposed) StateHasChanged();
+        }
+    }
+    private async Task StartCareerAsync()
+    {
+        if (careerCard?.Career is not { } career) return;
+        if (!CanBeginSelectedWeekend || !SelectedGt3Owned) return;
+        var car = SessionCarId;
+        var intent = new FrozenWeekendIntent(career.CareerId, new EventId(selectedContentId), car,
+            careerCard?.Detail?.Summary.Revision ?? 0);
+        var epoch = workspaceIdentityEpoch;
+        var manageActive = CanManageExistingAttempt && formalWorkspace?.ActiveCareerId is not null;
+        var activeInspectionPending = manageActive;
+        CareerId? activeCareerId = null;
+        if (SessionUiBusy && !WeekendPermissions.CanSwitchWeekend) return;
+        if (!BeginSessionHandoff(SessionLaunchSource.Formal)) return;
+        var dispatchStarted = false;
+        closeAttemptMessage = "";
+        enrollmentBusy = true;
+        try
+        {
+            StateHasChanged();
+            await Task.Yield();
+            if (await CareerCoordinator.CheckNewWeekendActivityAsync(connectionCancellation.Token) is { } activeReason)
+            { sessionDialog = activeReason; return; }
+            await Connection.CheckAsync(refreshCatalog: true, ct: connectionCancellation.Token);
+            if (!Connection.CanUseCatalog) { sessionDialog = Connection.State.Message; return; }
+            if (!StillSameStartIdentity(epoch, intent)) return;
+            if (!CanBeginSelectedWeekend || !SelectedGt3Owned)
+            { sessionDialog = SessionBlockedReason; return; }
+
+            await PauseWeekendObservationIfNeededAsync(formalWorkspace?.ActiveCareerId);
+            await CareerCoordinator.DiscardFailedStartsAsync(connectionCancellation.Token);
+            SetFormalWorkspace(await CareerCoordinator.LoadAsync(career.CareerId, connectionCancellation.Token));
+            if (careerCard?.Career?.CareerId != intent.CareerId || selectedContentId != intent.EventId.Value
+                || SessionCarId != intent.CarAssetId) return;
+            intent = intent with { WorkspaceRevision = careerCard.Detail?.Summary.Revision ?? 0 };
+            epoch = workspaceIdentityEpoch;
+            if (!CanBeginSelectedWeekend)
+            { sessionDialog = SessionBlockedReason; return; }
+            if (!SelectedGt3Owned || CurrentSeries is { } series && !series.TryForCar(car, out _))
+            { sessionDialog = CurrentSeries is null ? "Choose an owned GT3 from this event's season before starting." : "The series' locked GT3 is unavailable. Check its ownership in LMU."; return; }
+            if (CurrentSeries is { } frozen && CareerUiProjection.FrozenSeriesDispatch(frozen) is null)
+            { sessionDialog = "This series round has no frozen dispatch mapping. It cannot be started from a different content profile."; return; }
+
+            manageActive = formalWorkspace?.ActiveCareerId is not null;
+            activeInspectionPending = manageActive;
+            if (manageActive)
+            {
+                var decision = await WeekendOperations.PrepareStartAsync(intent, connectionCancellation.Token);
+                activeInspectionPending = false;
+                intent = intent.WithExpectedSource(decision);
+                if (!StillSameStartIdentity(epoch, intent)) return;
+                activeCareerId = decision.ActiveCareerId;
+                if (decision.Kind == WeekendStartDecisionKind.CloseRequired)
+                {
+                    if (decision.ActiveCareerId is not { } closeCareer
+                        || decision.ActiveAttemptId is not { } activeAttempt)
+                    {
+                        sessionDialog = decision.Message;
+                        return;
+                    }
+                    ShowCloseAttemptPreview(decision.ClosePreview ?? new(decision.Message),
+                        closeCareer, activeAttempt, intent);
+                    return;
+                }
+            }
+
+            await RefreshResumeAsync();
+            await PauseWeekendObservationIfNeededAsync(activeCareerId);
+            if (!StillSameStartIdentity(epoch, intent)) return;
+            practiceMessage = "";
+            nativeRecoveryPreview = null;
+            closeAttemptError = "";
+            sessionDialog = "";
+            if (manageActive) continueWeekendMessage = "";
+            dispatchStarted = CareerSession.StartWeekend(intent);
+            if (!dispatchStarted)
+                sessionDialog = "Wait for the current app operation to finish, then click Start again.";
+        }
+        catch (OperationCanceledException) when (connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            sessionDialog = activeInspectionPending
+                ? "The previous weekend could not be inspected. Nothing was changed. " + ex.Message
+                : $"Session checks failed. Nothing was loaded. {ex.Message}";
+        }
+        finally
+        {
+            enrollmentBusy = false;
+            if (!dispatchStarted) sessionHandoff.FinishLoading(SessionLaunchSource.Formal);
+        }
+    }
+
+    private bool StillSameStartIdentity(int epoch, FrozenWeekendIntent intent) =>
+        !disposed && epoch == workspaceIdentityEpoch
+        && careerCard?.Career?.CareerId == intent.CareerId
+        && selectedContentId == intent.EventId.Value
+        && SessionCarId == intent.CarAssetId
+        && (careerCard?.Detail?.Summary.Revision ?? 0) == intent.WorkspaceRevision;
+
+    private async Task PauseWeekendObservationIfNeededAsync(CareerId? expectedCareer)
+    {
+        if (!CareerSession.IsBusy
+            || !CareerSession.State.Operation.StartsWith("dispatch:", StringComparison.Ordinal)) return;
+        await CareerSession.PauseObservationAsync(expectedCareer);
+    }
+
+    private Task StartPracticeAsync()
+    {
+        if (ResumeUiBusy || !PracticeSession.IsEnabled
+            || !BeginSessionHandoff(SessionLaunchSource.Practice)) return Task.CompletedTask;
+        practiceMessage = "";
+        closeAttemptMessage = "";
+        practiceBusy = true;
+        practiceCancellation = CancellationTokenSource.CreateLinkedTokenSource(connectionCancellation.Token);
+        practiceTask = RunPracticeAsync(practiceCancellation);
+        return practiceTask;
+    }
+    private async Task RunPracticeAsync(CancellationTokenSource cancellation)
+    {
+        var practiceCareerId = careerCard?.Career?.CareerId;
+        try
+        {
+            await Task.Yield();
+            practiceMessage = "Checking LIVE LMU ownership…";
+            await Connection.CheckAsync(ct: cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (!Connection.CanUseCatalog) { practiceMessage = Connection.State.Message; return; }
+            if (lmuSettings is null) { practiceMessage = "LMU settings are unavailable."; return; }
+            var car = SessionCarId;
+            if (string.IsNullOrWhiteSpace(car) || CurrentSeries is { } series && !series.TryForCar(car, out _)) { practiceMessage = "The series' locked car is unavailable."; return; }
+            var content = SelectedContent;
+            if (CurrentSeries is not null && content.Definition.Id.Value != selectedContentId)
+            { practiceMessage = "This series' content is unavailable. Practice cannot substitute a different event."; return; }
+            var formalBlock = await PracticeSession.CheckFormalActivityAsync(cancellation.Token);
+            if (formalBlock is not null) { practiceMessage = formalBlock; return; }
+            if (WatchingWeekend) await CareerSession.PauseObservationAsync(practiceCareerId);
+            var practiceAi = careerCard?.Career?.Entry is { IsRated: true } entry
+                ? (int?)entry.EffectiveAi(content.Execution.Ai.EventDelta) : null;
+            var result = await PracticeSession.StartAsync(new(lmuSettings.PracticeLength, car, AiDifficulty: practiceAi), content,
+                RoundDispatch(content), cancellation.Token);
+            if (cancellation.IsCancellationRequested) { practiceMessage = ""; return; }
+            if (result.Run is { } readyRun) ObserveLoadedSession(readyRun, SessionLaunchSource.Practice);
+            practiceMessage = result.Reason;
+            if (result.Run is { Status: LmuRunStatus.EvidenceCaptured } completedPractice)
+            {
+                try
+                {
+                    await PracticeResults.RecordAsync(completedPractice, practiceCareerId);
+                    if (page == "results") await LoadSessionHistoryAsync();
+                }
+                catch (Exception ex)
+                {
+                    practiceHistoryError = $"Practice completed, but its result summary could not be saved. {ex.Message}";
+                    practiceMessage += " " + practiceHistoryError;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { practiceMessage = ""; }
+        catch (Exception ex) { practiceMessage = $"Practice failed; game state may have changed. {ex.Message}"; }
+        finally
+        {
+            if (cancellation.IsCancellationRequested) practiceMessage = "";
+            practiceBusy = false;
+            practiceCancellation = null;
+            cancellation.Dispose();
+            sessionHandoff.FinishLoading(SessionLaunchSource.Practice);
+        }
+    }
+    private Task CancelPracticeAsync() { practiceCancellation?.Cancel(); return Task.CompletedTask; }
+    private void PracticeChanged(object? sender, LmuRun run) => _ = ObserveRefreshAsync("Practice status", () =>
+    {
+        ObserveLoadedSession(run, SessionLaunchSource.Practice);
+        if (disposed || !practiceBusy || practiceCancellation?.IsCancellationRequested != false
+            || PracticeSession.Current?.RunId != run.RunId || !run.IsActive) return Task.CompletedTask;
+        practiceMessage = run.Status == LmuRunStatus.AwaitingResult
+            ? "Practice loaded. Click Drive in LMU. Practice does not change safety rating or stars."
+            : "Preparing practice in LMU… Practice does not change safety rating or stars.";
+        if (!disposed) StateHasChanged();
+        return Task.CompletedTask;
+    });
+    private async Task LoadInterruptionWorkspaceAsync()
+    {
+        var epoch = workspaceIdentityEpoch;
+        var careerId = careerCard?.Career?.CareerId;
+        try
+        {
+            if (careerId is { } id)
+            {
+                await OfficialSession.SelectCareerAsync(id);
+                await RefreshRunObservationAsync();
+            }
+            if (!disposed && epoch == workspaceIdentityEpoch && careerCard?.Career?.CareerId == careerId)
+                ClearRefreshFailure("Weekend interruption details");
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (!disposed && epoch == workspaceIdentityEpoch && careerCard?.Career?.CareerId == careerId)
+                SetRefreshFailure("Weekend interruption details", ex);
+        }
+    }
+    private async Task RefreshRunObservationAsync()
+    {
+        if (careerCard?.Career is not { } career) return;
+        try
+        {
+            var observation = await ResumeGateway.ObserveAsync(career.CareerId, connectionCancellation.Token);
+            if (!disposed && careerCard?.Career?.CareerId == career.CareerId)
+            {
+                resumeObservation = observation;
+                ClearRefreshFailure("Resume observation");
+            }
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (careerCard?.Career?.CareerId == career.CareerId) SetRefreshFailure("Resume observation", ex);
+        }
+    }
+    private void OfficialChanged(object? sender, EventArgs e) =>
+        _ = ObserveRefreshAsync("Official weekend details", ApplyOfficialChangeAsync);
+
+    private async Task ApplyOfficialChangeAsync()
+    {
+        if (disposed) return;
+        try
+        {
+            await ObserveOfficialSessionReadyAsync();
+            if (continuingWeekend && !OfficialSession.IsBusy)
+            {
+                continuingWeekend = false;
+                continueWeekendMessage = OfficialInterruptionMessage;
+            }
+            if (!OfficialSession.IsBusy && !CareerSession.IsBusy && careerCard?.Career is { } career)
+            {
+                var epoch = workspaceIdentityEpoch;
+                var attempt = careerCard?.Detail?.Binding?.AttemptId;
+                try
+                {
+                    var workspace = await CareerCoordinator.LoadAsync(career.CareerId, connectionCancellation.Token);
+                    if (!IsCurrentWorkspaceSelection(epoch, career.CareerId)) return;
+                    if (attempt is not null && formalWorkspace?.Selected?.Binding?.AttemptId != attempt) return;
+                    SetFormalWorkspace(workspace);
+                    ClearRefreshFailure("Official weekend details");
+                    await RefreshResumeAsync();
+                    await RefreshRunObservationAsync();
+                }
+                catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    if (IsCurrentWorkspaceSelection(epoch, career.CareerId)
+                        && (attempt is null || formalWorkspace?.Selected?.Binding?.AttemptId == attempt))
+                        SetRefreshFailure("Official weekend details", ex);
+                }
+            }
+        }
+        catch (Exception ex) { SetRefreshFailure("Official weekend details", ex); }
+        finally
+        {
+            if (!OfficialSession.IsBusy)
+            {
+                try { await ObserveOfficialSessionReadyAsync(); }
+                finally
+                {
+                    if (!readingOfficialSessionReady) sessionHandoff.FinishLoading(SessionLaunchSource.ContinueFormal);
+                }
+            }
+            if (!disposed) StateHasChanged();
+        }
+    }
+    private Task RefreshOfficialSavesAsync()
+    {
+        if (!ResumeUiBusy && InterruptionWorkspace?.Binding is not null) OfficialSession.RefreshSaves();
+        return Task.CompletedTask;
+    }
+    private Task SaveOfficialProgressAsync(SessionId id) => DecideOfficialSaveAsync(id, OfficialSaveDecisionKind.SaveProgress);
+    private Task ConfirmOfficialDnfAsync(SessionId id) => DecideOfficialSaveAsync(id, OfficialSaveDecisionKind.FinalDnf);
+    private Task ObserveOfficialResumeAsync(SessionId id)
+    {
+        if (!ResumeUiBusy && !WatchingWeekend && InterruptionWorkspace?.ActionsFor(id).CanObserve == true) OfficialSession.BeginObservation(id);
+        return Task.CompletedTask;
+    }
+    private Task CaptureOfficialResumeAsync(SessionId id)
+    {
+        if (!ResumeUiBusy && !WatchingWeekend && InterruptionWorkspace?.ActionsFor(id).CanCapture == true) OfficialSession.CaptureResume(id);
+        return Task.CompletedTask;
+    }
+    private Task AssessOfficialFinalityAsync(SessionId id)
+    {
+        if (!ResumeUiBusy && !WatchingWeekend && InterruptionWorkspace?.ActionsFor(id).CanAssess == true) OfficialSession.AssessFinality(id);
+        return Task.CompletedTask;
+    }
+    private Task LoadOfficialSaveAsync(OfficialSaveLoadIntent intent)
+    {
+        if (!ResumeUiBusy && !WatchingWeekend && Connection.CanUseCatalog && SaveLoader.IsEnabled && InterruptionWorkspace is { } workspace
+            && workspace.SelectedCareerId == intent.CareerId && workspace.Binding?.AttemptId == intent.AttemptId
+            && workspace.RunId == intent.RunId && workspace.Revision == intent.Revision && workspace.ActionsFor(intent.SessionId).CanLoad)
+        {
+            if (BeginSessionHandoff(SessionLaunchSource.ContinueFormal))
+            {
+                if (!OfficialSession.LoadSavedRace(intent))
+                    sessionHandoff.FinishLoading(SessionLaunchSource.ContinueFormal);
+            }
+        }
+        return Task.CompletedTask;
+    }
+    private Task DecideOfficialSaveAsync(SessionId id, OfficialSaveDecisionKind decision)
+    {
+        if (!ResumeUiBusy && !WatchingWeekend && InterruptionWorkspace?.Binding?.Sessions.Any(s => s.SessionId == id) == true)
+            OfficialSession.DecideSave(id, decision, decision == OfficialSaveDecisionKind.FinalDnf
+                ? "User explicitly confirmed final DNF in the interruption panel."
+                : "User chose to preserve progress for the bound formal attempt.");
+        return Task.CompletedTask;
+    }
+    private Task ContinueCareerAsync()
+    {
+        if (ResumeUiBusy || careerCard?.Detail?.Binding is not { } binding || careerCard.Career is not { } career)
+            return Task.CompletedTask;
+        if (!BeginSessionHandoff(SessionLaunchSource.ContinueFormal)) return Task.CompletedTask;
+        continuingWeekend = true;
+        continueWeekendMessage = "Checking this weekend in LMU…";
+        if (!OfficialSession.ContinueWeekend(career.CareerId, binding.AttemptId))
+        {
+            sessionHandoff.FinishLoading(SessionLaunchSource.ContinueFormal);
+            continuingWeekend = false;
+            continueWeekendMessage = "Wait for the current app operation to finish, then click Continue weekend.";
+        }
+        return Task.CompletedTask;
+    }
+    private Task SettleCareerAsync(AttemptId requestedAttempt)
+    {
+        if (page == "results" && !SessionUiBusy && !sessionChecking
+            && careerCard is { Detail.Binding: { } binding, Career: { } career } card
+            && binding.AttemptId == requestedAttempt
+            && (card.CanSettle || card.Detail.Execution?.RunStatus == "Failed"))
+            CareerSession.SettleAttempt(career.CareerId, binding.AttemptId, binding.StageId);
+        return Task.CompletedTask;
+    }
+    private DateTime nextRecordedRecoveryCheck;
+    private bool recoveringRecordedWeekend;
+    private async Task TryRecoverRecordedWeekendAsync()
+    {
+        if (LmuCoordinator.ManualResultChecks) return;
+        if (disposed || recoveringRecordedWeekend || SessionUiBusy || DateTime.UtcNow < nextRecordedRecoveryCheck
+            || formalWorkspace?.Selected is not { Binding: { } binding, Execution: { } execution } detail
+            || execution.RunStatus is not ("Interrupted" or "AwaitingResult")) return;
+        nextRecordedRecoveryCheck = DateTime.UtcNow.AddSeconds(10);
+        recoveringRecordedWeekend = true;
+        try
+        {
+            var hasCompletedRecording = false;
+            foreach (var session in binding.Sessions)
+            {
+                var recordings = await RecordedTelemetry.ReadAsync(binding.AttemptId.Value, session.Kind.ToString(), connectionCancellation.Token);
+                if (recordings.Any(r => r.Complete && r.Binding.CareerId == detail.Summary.CareerId.Value
+                    && r.Binding.SessionId == session.SessionId.Value && r.Binding.RunId == execution.RunId
+                    && r.Binding.NativeSessionId == execution.NativeSessionId)) { hasCompletedRecording = true; break; }
+            }
+            if (!hasCompletedRecording || SessionUiBusy) return;
+            var result = await SaveLoader.RecoverRecordedLoadAsync(detail.Summary.CareerId, binding.AttemptId,
+                RecordedTelemetry, connectionCancellation.Token);
+            if (result.Status != OfficialSaveLoadStatus.Restored) return;
+            if (formalWorkspace?.Selected?.Binding?.AttemptId != binding.AttemptId || SessionUiBusy) return;
+            SetFormalWorkspace(await CareerCoordinator.LoadAsync(detail.Summary.CareerId, connectionCancellation.Token));
+            CareerSession.ResumeObservation(detail.Summary.CareerId, binding.AttemptId);
+            ClearRefreshFailure("Recorded weekend recovery");
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex) { SetRefreshFailure("Recorded weekend recovery", ex); }
+        finally { recoveringRecordedWeekend = false; }
+    }
+    private Task RetryCareerLifecycleAsync()
+    {
+        if (!SessionUiBusy && formalWorkspace?.Selected is { Binding: { } binding } detail)
+            CareerSession.RecordLifecycle(detail.Summary.CareerId, binding.AttemptId);
+        return Task.CompletedTask;
+    }
+
+    private async Task OpenCloseAttemptAsync()
+    {
+        if (closingAttempt || formalWorkspace?.Selected is not { } detail || detail.Summary.ActiveAttemptId is not { } attempt) return;
+        var source = detail.Summary.CareerId;
+        try
+        {
+            var preview = await CareerCoordinator.PreviewCloseAttemptAsync(source, attempt, connectionCancellation.Token);
+            ShowCloseAttemptPreview(preview, source, attempt, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        { ShowCloseAttemptPreview(new("Could not inspect the previous weekend: " + ex.Message), source, attempt, null); }
+    }
+
+    private void ShowCloseAttemptPreview(CloseAttemptPreview preview, CareerId source, AttemptId attempt,
+        FrozenWeekendIntent? restartIntent)
+    {
+        if (closingAttempt) return;
+        closeSeries = formalWorkspace?.Selected is { Series: not null } selected && selected.Summary.CareerId == source;
+        closeAttemptError = "";
+        closeAttemptCareerId = source;
+        pendingRestartWeekend = restartIntent;
+        closeAttemptPreview = preview;
+    }
+
+    private async Task OpenPreviousResultsAsync()
+    {
+        closeAttemptPreview = null;
+        if (closeAttemptCareerId is { } source) SetFormalWorkspace(await CareerCoordinator.LoadAsync(source));
+        await GoResults();
+    }
+
+    private async Task ConfirmCloseAttemptAsync()
+    {
+        if (closingAttempt || closeAttemptPreview?.Intent is not { } closeIntent) return;
+        var restart = pendingRestartWeekend;
+        if (restart is not null && !BeginSessionHandoff(SessionLaunchSource.Formal)) return;
+        var dispatchStarted = false;
+        var epoch = workspaceIdentityEpoch;
+        var currentCareer = formalWorkspace?.SelectedCareerId;
+        var currentEvent = selectedContentId;
+        closingAttempt = true;
+        closeAttemptError = "";
+        try
+        {
+            if (restart is not null)
+            {
+                await Connection.CheckAsync(refreshCatalog: true, ct: connectionCancellation.Token);
+                if (disposed || epoch != workspaceIdentityEpoch || currentEvent != selectedContentId) return;
+                if (!Connection.CanUseCatalog || !CanBeginSelectedWeekend || !SelectedGt3Owned)
+                { closeAttemptError = SessionBlockedReason; return; }
+            }
+            await PauseWeekendObservationIfNeededAsync(closeIntent.CareerId);
+            // Hand a restart to the controller before clearing the confirmation so its completion
+            // events are allowed to update the page even if the close fails immediately.
+            if (restart is not null) closingAttempt = false;
+            var started = restart is null
+                ? CareerSession.CloseAttempt(closeIntent)
+                : CareerSession.CloseAndStartWeekend(closeIntent, restart);
+            if (!started)
+            {
+                closeAttemptError = Text.T("Wait for the current operation, then try again.", "请等待当前操作完成后重试。");
+                return;
+            }
+
+            if (restart is not null)
+            {
+                dispatchStarted = true;
+                // The controller owns the dispatch observation now. Do not hold the confirmation
+                // modal open while the weekend runs; busy/permission state follows the controller.
+                closeAttemptPreview = null;
+                pendingRestartWeekend = null;
+                closeAttemptMessage = "";
+                practiceMessage = "";
+                nativeRecoveryPreview = null;
+                sessionDialog = "";
+                return;
+            }
+
+            await CareerSession.Completion;
+            var state = CareerSession.State;
+            if (state.Outcome is CareerOperationStatus.Succeeded or CareerOperationStatus.Replayed)
+            {
+                if (epoch == workspaceIdentityEpoch
+                    && currentCareer == formalWorkspace?.SelectedCareerId
+                    && currentEvent == selectedContentId
+                    && state.Workspace is { } workspace)
+                    SetFormalWorkspace(workspace);
+                lmuRun = await LmuRunStore.LoadAsync(connectionCancellation.Token);
+                closeAttemptPreview = null;
+                pendingRestartWeekend = null;
+                closeAttemptMessage = state.Message;
+                return;
+            }
+
+            closeAttemptError = !string.IsNullOrWhiteSpace(state.Error) ? state.Error : state.Message;
+        }
+        catch (OperationCanceledException) when (connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex) { closeAttemptError = ex.Message + " The same confirmation can be retried; recorded results are not deleted."; }
+        finally
+        {
+            closingAttempt = false;
+            if (restart is not null && !dispatchStarted) sessionHandoff.FinishLoading(SessionLaunchSource.Formal);
+        }
+    }
+
+    private async Task PreviewNativeRecoveryAsync()
+    {
+        if (SessionUiBusy || formalWorkspace?.Selected is not { Binding: { } binding } detail) return;
+        nativeRecoveryChecking = true;
+        nativeRecoveryPreview = null;
+        try
+        {
+            var preview = await CareerCoordinator.PreviewNativeBindingRecoveryAsync(
+                detail.Summary.CareerId, binding.AttemptId, connectionCancellation.Token);
+            if (!disposed && formalWorkspace?.Selected?.Binding?.AttemptId == binding.AttemptId)
+                nativeRecoveryPreview = preview;
+        }
+        catch (OperationCanceledException) when (connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex) { nativeRecoveryPreview = new("Recovery check failed: " + ex.Message, ""); }
+        finally { nativeRecoveryChecking = false; }
+    }
+
+    private Task RecoverNativeBindingAsync(NativeBindingRecoveryIntent intent)
+    {
+        if (!SessionUiBusy && nativeRecoveryPreview?.Intent == intent
+            && formalWorkspace?.Selected is { Binding: { } binding } detail
+            && detail.Summary.CareerId == intent.CareerId && binding.AttemptId == intent.AttemptId)
+        {
+            nativeRecoveryConfirming = true;
+            if (!CareerSession.RecoverNativeBinding(intent)) nativeRecoveryConfirming = false;
+        }
+        return Task.CompletedTask;
+    }
+
+    private async Task InitializeLmuAsync()
+    {
+        try
+        {
+            lmuSettings = await LmuSettingsStore.LoadAsync();
+            await LmuCoordinator.InitializeAsync();
+            lmuRun = LmuCoordinator.Current ?? await LmuRunStore.LoadAsync();
+        }
+        catch (LmuPersistenceException ex)
+        {
+            lmuStorageError = $"LMU local data was not changed ({ex.Error}). {ex.Message} Settings: {LmuSettingsStore.FilePath} · Run: {LmuRunStore.FilePath}. Make a safe copy before repair; the app will not reset or overwrite these files.";
+        }
+        catch (Exception ex) { lmuStorageError = $"LMU local state could not be loaded. Settings: {LmuSettingsStore.FilePath} · Run: {LmuRunStore.FilePath}. {ex.Message}"; }
+    }
+    private void LmuRunChanged(object? sender, LmuRun run) =>
+        _ = ObserveRefreshAsync("LMU run", () => ApplyLmuRunChangeAsync(run));
+
+    private async Task ApplyLmuRunChangeAsync(LmuRun run)
+    {
+        if (disposed) return;
+        try
+        {
+            lmuRun = run;
+            ObserveLoadedSession(run, SessionLaunchSource.Formal);
+            if (!closingAttempt && careerCard?.Career is { } career)
+            {
+                var epoch = workspaceIdentityEpoch;
+                var attempt = careerCard?.Detail?.Binding?.AttemptId;
+                try
+                {
+                    var workspace = await CareerCoordinator.LoadAsync(career.CareerId, connectionCancellation.Token);
+                    if (!IsCurrentWorkspaceSelection(epoch, career.CareerId)) return;
+                    if (attempt is not null && formalWorkspace?.Selected?.Binding?.AttemptId != attempt) return;
+                    SetFormalWorkspace(workspace);
+                    ClearRefreshFailure("LMU run");
+                }
+                catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    if (IsCurrentWorkspaceSelection(epoch, career.CareerId)
+                        && (attempt is null || formalWorkspace?.Selected?.Binding?.AttemptId == attempt))
+                        SetRefreshFailure("LMU run", ex);
+                }
+            }
+            if (page == "results") await LoadSessionHistoryAsync();
+        }
+        catch (Exception ex) { SetRefreshFailure("LMU run", ex); }
+        finally { if (!disposed) StateHasChanged(); }
+    }
+
+    private void SetSelectedLmuCar(LmuAsset? car)
+    {
+        selectedLmuCar = car;
+        gt3SelectedId = car?.Id ?? "";
+    }
+
+    private Task RefreshSelectedGt3Async()
+    {
+        if (disposed) return Task.CompletedTask;
+        // The app preference is authoritative. Never poll LMU's current car over it.
+        var id = lmuSettings?.CarAssetId ?? PlacementCarAssetId;
+        var car = Connection.CanUseCatalog ? Connection.State.Cars.FirstOrDefault(asset => asset.Id == id) : null;
+        selectedLmuCar = car;
+        gt3SelectedId = id;
+        gt3Loading = false;
+        gt3LoadError = lmuStorageError;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private async Task ChooseGt3Async(string value)
+    {
+        if (SessionUiBusy || !Connection.CanUseCatalog || string.IsNullOrWhiteSpace(value)) return;
+        var car = LiveGarage.FirstOrDefault(model => model.Selection?.Id == value && model.Owned);
+        if (car?.Selection is null || lmuSettings is null || !string.IsNullOrEmpty(lmuStorageError)) return;
+        gt3Saving = true;
+        gt3SelectionError = "";
+        try
+        {
+            lmuSettings = await LmuSettingsStore.SaveAsync(lmuSettings with { CarAssetId = value }, connectionCancellation.Token);
+            SetSelectedLmuCar(car.Selection);
+            gt3LoadError = "";
+            CloseGt3Menu();
+            await gt3Trigger.FocusAsync();
+        }
+        catch (OperationCanceledException) when (connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex) { gt3SelectionError = $"Car preference could not be saved. {ex.Message}"; }
+        finally { gt3Saving = false; }
+    }
+
+    private async Task ReloadWorkspace()
+    {
+        try
+        {
+            var workspace = await Drafts.LoadAsync();
+            if (workspace.Slots is null) throw new DraftPersistenceException(DraftPersistenceError.CorruptFile, "The saved workspace has no career slot list.");
+            loaded = true;
+        }
+        catch (DraftPersistenceException ex) { storageError = $"{ex.Message} (error: {ex.Error})"; loaded = true; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        await FocusSessionHandoffAsync();
+        await AttachEditorShortcut();
+        if (!loaded || !careerLoaded || (!editorOpen && (careerCard?.ContentAvailable != true || FormalCareers.Count == 0)) || page != "map") return;
+        if (mapModule is null) mapModule = await JS.InvokeAsync<IJSObjectReference>("import", "./map.js");
+        var actualZoom = await mapModule.InvokeAsync<int>("attach", mapViewport, mapWorld, CurrentEventPosition());
+        mapMounted = true;
+        await mapModule.InvokeVoidAsync("setEditor", mapViewport, editorOpen, editorReference);
+        await mapModule.InvokeVoidAsync("setConnectionEditor", mapViewport,
+            editorOpen && routeDrawing && SelectedRouteFrom.Length > 0 ? new { from = SelectedRouteFrom, to = selectedContentId } : null);
+        if (actualZoom != zoomPercent) { zoomPercent = actualZoom; StateHasChanged(); }
+    }
+    private async Task SelectFormalCareerAsync(CareerId id)
+    {
+        if (!careerLoaded || SessionUiBusy) return;
+        formalActionMessage = "";
+        try
+        {
+            SetFormalWorkspace(await CareerCoordinator.LoadAsync(id));
+            await LoadInterruptionWorkspaceAsync();
+            await RefreshResumeAsync();
+            careerLoadError = "";
+            ClearRefreshFailure("Career records");
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            ReportFormalCareerReadFailure("select formal career " + id.Value, ex);
+        }
+    }
+    private Task CreateFormalCareerAsync()
+    {
+        if (SessionUiBusy || !careerLoaded || !string.IsNullOrEmpty(careerLoadError)) return Task.CompletedTask;
+        creatingFormal = true; settingsOpen = false;
+        return SetPage("entry");
+    }
+    private Task OpenPlacement() { creatingFormal = false; settingsOpen = false; return SetPage("entry"); }
+    private void PlacementChanged(object? sender, EventArgs e) => _ = InvokeAsync(() =>
+    {
+        if (PlacementSession.Current is { } run) ObserveLoadedSession(run, SessionLaunchSource.Placement);
+        StateHasChanged();
+    });
+    private async Task FormalCareerCreatedAsync(CareerId id)
+    {
+        var previous = formalWorkspace?.SelectedCareerId;
+        creatingFormal = false;
+        SetFormalWorkspace(await CareerCoordinator.LoadAsync(previous ?? id));
+        formalActionMessage = "Career created at R 2.50 with 0 stars. Select it to complete placement or confirm manual AI.";
+        if (previous is not null) { await SetPage("map"); settingsOpen = true; }
+        else await SetPage("entry");
+    }
+    private async Task ReloadFormalCareerWorkspaceAsync()
+    {
+        if (SessionUiBusy) return;
+        formalActionMessage = "";
+        try
+        {
+            SetFormalWorkspace(await CareerCoordinator.LoadAsync(formalWorkspace?.SelectedCareerId));
+            await LoadInterruptionWorkspaceAsync();
+            await RefreshResumeAsync();
+            careerLoadError = "";
+            ClearRefreshFailure("Career records");
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            ReportFormalCareerReadFailure("manual refresh", ex);
+        }
+    }
+    private async Task CloseArtworkSetupAsync() { artworkSetupOpen = false; await GoMap(); }
+    private void OpenSettings() { CloseGt3Menu(); settingsOpen = true; }
+    private async Task CloseSettings() { settingsOpen = false; await settingsTrigger.FocusAsync(); }
+    private async Task SetPage(string value)
+    {
+        page = value;
+        if (value == "map")
+        {
+            await RefreshResumeAsync();
+            await ShowPendingWeekendSummaryAsync();
+        }
+    }
+    private Task GoMap()
+    {
+        if (formalWorkspace?.Selected is { Series: not null, Binding: null, Summary.ActiveEventId: { } active }
+            && VisibleContent.Events.Any(node => node.Id == active.Value)) SelectContent(active.Value);
+        return SetPage("map");
+    }
+    private Task GoCareer() => SetPage("career");
+    private async Task ShowPendingWeekendSummaryAsync()
+    {
+        if (weekendSummary is not null || sessionHandoff.Notice is not null || SessionUiBusy
+            || formalWorkspace?.SelectedCareerId is not { } career) return;
+        if (weekendNotices.Pending(career) is { } attempt)
+            await OpenWeekendSummaryAsync(attempt);
+    }
+    private Task ShowLastWeekendSummaryAsync()
+    {
+        var audit = formalWorkspace?.Selected?.Audits.OrderByDescending(a => a.CompletedAtUtc).FirstOrDefault();
+        return audit is null ? Task.CompletedTask : OpenWeekendSummaryAsync(audit.AttemptId);
+    }
+    private async Task OpenWeekendSummaryAsync(AttemptId attempt)
+    {
+        var career = formalWorkspace?.Selected;
+        if (career is null) return;
+        await LoadSessionHistoryAsync();
+        if (disposed || page != "map" || formalWorkspace?.SelectedCareerId != career.Summary.CareerId) return;
+        weekendSummary = CareerWeekendSummary.Build(career, sessionHistory.Entries, attempt);
+    }
+    private void CloseWeekendSummary()
+    {
+        if (weekendSummary is { } summary) weekendNotices.Dismiss(summary.CareerId, summary.AttemptId);
+        weekendSummary = null;
+    }
+    private async Task GoResults()
+    {
+        if (formalWorkspace?.Selected?.Summary.ActiveEventId is { } activeEvent
+            && VisibleContent.Events.Any(n => n.Id == activeEvent.Value)) SelectContent(activeEvent.Value);
+        await SetPage("results");
+        await RefreshResultsAsync();
+    }
+    private async Task LoadSessionHistoryAsync(CareerExecutionView? checkedExecution = null)
+    {
+        try
+        {
+            practiceResultHistory = await PracticeResults.LoadAsync(connectionCancellation.Token);
+            practiceHistoryError = "";
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { return; }
+        catch (Exception ex)
+        {
+            LogRefreshFailure("Saved practice summaries", ex);
+            practiceHistoryError = $"Saved practice summaries could not be read. {ex.Message}";
+        }
+        try
+        {
+            var execution = checkedExecution ?? formalWorkspace?.Selected?.Execution;
+            var history = lmuSettings?.InstallDirectory is { Length: > 0 } install
+                ? await LmuSessionHistoryReader.ReadAsync(LmuResultWatcher.ResultsDirectoryFor(install), connectionCancellation.Token)
+                : new LmuSessionHistory([], "");
+            if (execution is not null)
+            {
+                var archives = execution.Sessions.Where(session => session.EvidenceSha256 is not null && session.EvidenceLength is > 0)
+                    .Select(session => (session.EvidenceSha256!, session.EvidenceLength!.Value));
+                history = await LmuSessionHistoryReader.AddArchivedAsync(history, EvidenceStore, execution.RunId, archives,
+                    connectionCancellation.Token);
+            }
+            sessionHistory = history;
+        }
+        catch (OperationCanceledException) when (disposed || connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            LogRefreshFailure("LMU session history", ex);
+            // Keep the previous session entries visible; only the warning is replaced.
+            sessionHistory = sessionHistory with
+            { Warning = $"LMU history could not be read. Your saved results were not changed. {ex.Message}" };
+        }
+    }
+    private async Task RefreshResultsAsync()
+    {
+        await ReloadFormalCareerWorkspaceAsync();
+        await LoadSessionHistoryAsync();
+    }
+    private async Task Recenter() { if (mapModule is not null) zoomPercent = await mapModule.InvokeAsync<int>("recenter", mapViewport, mapWorld, CurrentEventPosition()); }
+    private async Task Zoom(int direction) { if (mapModule is not null) zoomPercent = await mapModule.InvokeAsync<int>("zoom", mapViewport, mapWorld, direction); }
+    private object CurrentEventPosition()
+    {
+        var node = EditorNode;
+        var square = node?.Rounds is { } rounds && selectedRoundId is { } selected
+            ? Math.Max(0, Array.FindIndex(rounds, round => round.Id == selected.Value) + 1) : 0;
+        return new { x = (node?.X ?? 90) + square * 112 + 56, y = (node?.Y ?? 205) + 56 };
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (disposed) return;
+        disposed = true;
+
+        // A navigation component only detaches from shared services. Program owns the application
+        // services and stops them after the window closes; this root component owns only its own
+        // monitor/practice tasks and cancels+waits for those here.
+        Text.Changed -= LanguageChanged;
+        LmuCoordinator.Changed -= LmuRunChanged;
+        CareerSession.Changed -= CareerSessionChanged;
+        PracticeSession.Changed -= PracticeChanged;
+        PlacementSession.Changed -= PlacementChanged;
+        OfficialSession.Changed -= OfficialChanged;
+        if (loadingHandoff is not null) loadingHandoff.LoadingStarted -= SessionGameLoadingStarted;
+        Connection.Changed -= ConnectionChanged;
+
+        connectionCancellation.Cancel();
+        try { await connectionMonitor; }
+        catch (OperationCanceledException) when (connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex) { Logger.LogError(ex, "The LMU connection monitor failed during shutdown."); }
+
+        try { await updateMonitor; }
+        catch (OperationCanceledException) when (connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex) { Logger.LogError(ex, "The update monitor failed during shutdown."); }
+
+        try { await practiceTask; }
+        catch (OperationCanceledException) when (connectionCancellation.IsCancellationRequested) { }
+        catch (Exception ex) { Logger.LogError(ex, "The Practice task failed during shutdown."); }
+
+        connectionCancellation.Dispose();
+
+        if (editorModule is not null)
+        {
+            try { await editorModule.InvokeVoidAsync("dispose"); await editorModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+            catch (Exception ex) { Logger.LogWarning(ex, "The content editor module could not be released."); }
+        }
+        editorReference?.Dispose();
+        if (mapModule is not null)
+        {
+            try { await mapModule.InvokeVoidAsync("detach", mapViewport); await mapModule.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+            catch (Exception ex) { Logger.LogWarning(ex, "The map module could not be released."); }
+        }
+    }
+}

@@ -1,0 +1,258 @@
+@using LMUPowerPack.App.Ui.Career
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Lmu
+@using LMUPowerPack.App.Ui
+
+@if (Projection.ContentAvailable)
+{
+    <section class="event-detail career-event-detail" aria-labelledby="career-event-title">
+        <div class="detail-overline"><span>@Text.T("FORMAL EVENT", "正式赛事")</span><span>@(RoundProjection is not null ? Text.T("ROUND", "分站") : IsSeriesOverview ? Text.T("SERIES", "系列赛") : Text.T("SINGLE RACE", "单场比赛"))</span></div>
+        <h2 id="career-event-title">@Display.Title</h2>
+        <div class="detail-status">
+            <span class="@RequirementClass(Projection.GradeRequirementUnmet)">
+                @RequirementLabel(Text.T("{0} GRADE", "{0} 执照", Projection.RequiredGrade), Projection.GradeRequirementUnmet)
+            </span>
+            <span class="@RequirementClass(Projection.StarsRequirementUnmet)">
+                @RequirementLabel(Text.T("{0} STARS TO ENTER", "需要 {0} 星", Projection.StarsRequired), Projection.StarsRequirementUnmet)
+            </span>
+            <span class="@RequirementClass(ConnectionReady && TrackBlockedReason.Length > 0)">@TrackRequirementLabel</span>
+            @if (!Projection.PrerequisiteTitles.IsDefaultOrEmpty)
+            {
+                var names = string.Join(Text.T(" or ", "或"), Projection.PrerequisiteTitles);
+                <span class="@RequirementClass(Projection.PrerequisiteRequirementUnmet)">
+                    @RequirementLabel(Text.T("Earn 1 star in {0}", "在 {0} 获得 1 星", names), Projection.PrerequisiteRequirementUnmet)
+                </span>
+            }
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(Briefing))
+        {
+            <div class="detail-section career-briefing">
+                <div class="section-title">@Text.T("RACE BRIEFING", "赛事简介")</div>
+                <p>@Briefing</p>
+            </div>
+        }
+
+        @if (!IsSeriesOverview)
+        {
+        <div class="career-circuit-card">
+            <div class="career-circuit-heading">
+                <div class="career-circuit-name"><small>@Text.T("TRACK", "赛道")</small><b>@Display.Venue</b></div>
+                <LmuArtworkImage TrackId="@Display.TrackAssetId" TrackName="@Display.Venue" CssClass="venue-artwork" />
+            </div>
+            <div class="career-track-layout">
+                <LmuArtworkImage Kind="layout" TrackId="@Display.TrackAssetId" TrackName="@Display.Venue" CssClass="track-layout-artwork" Alt="@Text.T("Track layout", "赛道布局")" />
+            </div>
+        </div>
+
+        <div class="career-event-facts" aria-label="@Text.T("Authored event configuration", "赛事配置")">
+            <div class="season-fact">
+                <small>@Text.T("SEASON", "赛季")</small>
+                <button class="season-hint-trigger" type="button" aria-describedby="career-season-hint">@LmuSeasonContent.DisplayName(Display.Season) <span aria-hidden="true">ⓘ</span></button>
+                <div class="season-hint" id="career-season-hint" role="tooltip">
+                    <strong>@Text.T("GT3 models available in {0}", "{0} 可用 GT3 车型", LmuSeasonContent.DisplayName(Display.Season))</strong>
+                    @if (!ConnectionReady) { <p>@Text.T("Connect to LMU to view the season's cars.", "连接 LMU 后查看该赛季的车型。")</p> }
+                    else if (SeasonCars.Count == 0) { <p>@Text.T("No GT3 models in this season.", "该赛季没有 GT3 车型。")</p> }
+                    else
+                    {
+                        <ul>@foreach (var car in SeasonCars) { <li>@car.Name</li> }</ul>
+                    }
+                </div>
+            </div>
+            <div title="@(GridPreview?.Reason ?? Text.T("Pre-collected display estimate; the actual race grid may differ after LMU updates.", "预先采集的展示参考值；LMU 更新后实际阵容可能略有不同。"))"><small>@Text.T("OPPONENTS", "对手数量")</small><b>@(GridPreview?.OpponentCount?.ToString() ?? "—") @if (GridPreview?.OpponentCount is null) { <span class="fact-note">@Text.T("not collected", "未采集")</span> }</b></div>
+            <div><small>@Text.T("QUALIFYING", "排位赛")</small><b>@Display.QualifyingMinutes <span class="fact-unit">@Text.T("min", "分钟")</span></b></div>
+            <div><small>@Text.T("RACE", "正赛")</small><b>@Display.RaceMinutes <span class="fact-unit">@Text.T("min", "分钟")</span></b></div>
+        </div>
+
+        @if (Display.GridClasses.Length > 1)
+        {
+            <div class="career-grid-summary" aria-label="@Text.T("Grid classes", "参赛组别")">
+                @foreach (var group in Display.GridClasses)
+                {
+                    <span class="grid-class-chip">@LmuSeasonContent.GridClassDisplayName(group) @if (GridPreview is { } preview && preview.Classes.TryGetValue(group, out var count)) { <b>@count</b> }</span>
+                }
+            </div>
+        }
+
+        <div class="career-config-line">
+            <span>@(Display.IsDryDay ? Text.T("DRY · DAYLIGHT", "干燥 · 白天") : Text.T("WEATHER PROFILE AS AUTHORED", "按赛事配置的天气"))</span>
+            <span>AI @(Projection.Career?.ActiveAiDifficulty?.ToString("0") ?? (Projection.Career?.Entry is { IsRated: true } entry ? entry.EffectiveAi(Projection.AiEventDelta).ToString() : Text.T("PENDING", "待定")))</span>
+        </div>
+        }
+
+        @if (IsSeriesOverview)
+        {
+            <div class="detail-section career-goals" aria-label="@Text.T("Series progress", "系列赛进度")">
+                <div class="section-title">@Text.T("SERIES PROGRESS ", "系列赛进度 ")<small>@(Projection.Series is { } progress ? Text.T("ROUND {0} / {1} · {2} POINTS", "第 {0} / {1} 轮 · {2} 分", progress.RoundIndex, progress.RoundCount, progress.Points) : Text.T("{0} ROUNDS", "{0} 轮", Projection.Rounds.Length))</small></div>
+                <p class="detail-footnote">@Text.T("Race points: 25 / 18 / 15 / 12 / 10 / 8 / 6 / 4 / 2 / 1. DNF scores 0. Series targets are awarded after the final round.", "比赛积分：25 / 18 / 15 / 12 / 10 / 8 / 6 / 4 / 2 / 1。DNF 计 0 分。系列赛目标在最后一轮后颁发。")</p>
+                @if (Projection.Series is not null) { <p class="detail-footnote">@Text.T("Series car:", "系列赛赛车：") <b>@SeriesCarName</b> · @Text.T("locked for every round and practice.", "所有轮次和练习均锁定使用此车。")</p> }
+                @foreach (var round in Projection.Rounds)
+                {
+                    <button class="text-button" type="button" @onclick="() => OnSelectRound.InvokeAsync(round.Id)">@round.Title · ✦ @Projection.Goals.Where(g => g.Claimed && round.Goals.Any(r => r.Id == g.GoalId)).Sum(g => g.Stars) / @round.Goals.Sum(g => g.Stars)</button>
+                }
+            </div>
+        }
+        @if (RoundProjection is not null)
+        {
+            <button class="text-button" type="button" @onclick="() => OnSelectRound.InvokeAsync((StageId?)null)">@Text.T("Back to series overview", "返回系列赛总览")</button>
+        }
+
+        <div class="detail-section career-goals">
+            <div class="section-title">@Text.T("STAR TARGETS ", "星级目标 ")<small>@Text.T("UP TO {0}", "最多 {0} 星", DisplayGoals.Sum(goal => goal.Stars))</small></div>
+            @if (DisplayGoals.Length == 0)
+            {
+                <p class="detail-footnote">@Text.T("No event goals are available from the current content source.", "当前内容没有可用的赛事目标。")</p>
+            }
+            else
+            {
+                @foreach (var goal in DisplayGoals)
+                {
+                    <div class="career-goal-row">
+                        <span class="career-goal-star">✦ @goal.Stars</span>
+                        <span>@CareerDisplayText.GoalDescription(goal.Predicate, goal.Title, Text.Language)</span>
+                        <b class="@(goal.Claimed ? "claimed" : "")">@(goal.Claimed ? Text.T("CLAIMED", "已获得") : Text.T("NOT CLAIMED", "未获得"))</b>
+                    </div>
+                }
+            }
+            <p class="detail-footnote">@(Projection.Career is not null ? Text.T("{0} of {1} stars are recorded in this formal career.", "此正式生涯已记录 {0} / {1} 星。", DisplayGoals.Where(goal => goal.Claimed).Sum(goal => goal.Stars), DisplayGoals.Sum(goal => goal.Stars)) : Text.T("Create a formal career to record progress. No preview progress is carried over.", "创建正式生涯以记录进度。预览进度不会继承。"))</p>
+        </div>
+
+        @if (Projection.IsSyntheticCareer)
+        {
+            <div class="career-inline-warning" role="status">@Text.T("This record belongs to an isolated test profile, not a formal career. It cannot be enrolled here.", "此记录属于隔离的测试档案，而非正式生涯，无法在此报名。")</div>
+        }
+        else if (Projection.Career is null)
+        {
+            <div class="career-inline-note">@Text.T("Create or select a formal career before checking this event with LMU.", "请先创建或选择正式生涯，再与 LMU 核验赛事。")</div>
+        }
+        else if (Projection.Series is { } currentSeries && Projection.Detail?.Binding is null)
+        {
+            <div class="career-inline-note"><b>@Text.T("Round {0} of {1}", "第 {0} / {1} 轮", currentSeries.RoundIndex, currentSeries.RoundCount)</b><span>@Text.T("Previous round saved. Your series car is ready for the next round.", "上一轮已保存。系列赛赛车已准备好参加下一轮。")</span></div>
+        }
+        else if (!Projection.IsEnrolled)
+        {
+            @if ((!CanLaunchSelectedRound || CanBeginWeekend && CarReady) && !string.IsNullOrWhiteSpace(Projection.EnrollmentBlockedReason))
+            {
+                <p class="career-action-reason" role="status">@UiMessageText.Translate(Projection.EnrollmentBlockedReason, Text.Language)</p>
+            }
+        }
+
+        @if (CanLaunchSelectedRound)
+        {
+        <div class="event-launch" aria-label="@Text.T("Race actions", "比赛操作")">
+            <div class="event-launch-heading"><span>@(SavedRaceAvailable ? Text.T("SAVED RACE", "已存比赛") : Text.T("RACE WEEKEND", "赛事周末"))</span><small>@(SavedRaceAvailable ? Text.T("READY TO RESUME", "可以继续") : Text.T("Q {0} MIN · R {1} MIN", "排位 {0} 分钟 · 正赛 {1} 分钟", Projection.QualifyingMinutes, Projection.RaceMinutes))</small></div>
+            @if (SavedRaceAvailable)
+            {
+                <button class="event-launch-primary" type="button" disabled="@(ResumeBusy || !ConnectionReady)" @onclick="OnOpenResume"><span><b>@Text.T("Continue saved race", "继续已存比赛")</b><small>@Text.T("Resume your saved progress in LMU", "在 LMU 中继续已保存的进度")</small></span><span class="event-launch-arrow" aria-hidden="true">→</span></button>
+                @if (Projection.Detail?.Execution?.ResumeResultRecorded == true)
+                {
+                    <p role="status">@Text.T("The latest run has ended. You can reload saved progress; its result is not a final settlement.", "最近一次运行已结束。仍可载入已保存的进度；本次结果不代表最终结算。")</p>
+                }
+                @if (!string.IsNullOrWhiteSpace(ResumeMessage)) { <p role="status">@UiMessageText.Translate(ResumeMessage, Text.Language)</p> }
+            }
+            else
+            {
+                <button class="event-launch-primary" type="button" disabled="@StartDisabled" @onclick="OnStart"><span><b>@StartLabel</b><small>@(CanSwitchWeekend ? Text.T("Review the current weekend before switching", "切换前需确认如何处理当前赛事") : Text.T("Qualifying + race in LMU", "在 LMU 中进行排位赛和正赛"))</small></span><span class="event-launch-arrow" aria-hidden="true">→</span></button>
+                @if (ExistingWeekend) { <p>@Text.T("Start fresh. Previously recorded results and rewards are kept.", "重新开始。之前记录的成绩和奖励会保留。")</p> }
+            }
+            <button class="event-launch-secondary" type="button" disabled="@(!PracticeEnabled || !ConnectionReady || !CarReady || ResumeBusy)" @onclick="OnPractice"><span class="event-practice-icon" aria-hidden="true">↗</span><span>@(PracticeBusy ? Text.T("Practice in progress", "练习进行中") : Text.T("Practice", "练习"))<small>@Text.T("Free session · no stars or rating changes", "自由练习 · 不改变星数或评分")</small></span></button>
+            @if (!PracticeBusy && (!PracticeEnabled || ResumeBusy || SavedRaceAvailable && (!ConnectionReady || !CarReady)))
+            {
+                <p role="status">@(!PracticeEnabled ? Text.T("Practice is unavailable.", "练习不可用。") : !ConnectionReady ? Text.T("Start LMU before starting practice.", "开始练习前请先启动 LMU。") : !CarReady ? Text.T("The selected car does not meet this event's entry requirements. Please choose a compatible car.", "当前选择的车辆不符合本赛事的参赛要求，请更换符合要求的车辆。") : Text.T("Another operation is running. Wait before starting practice.", "其他操作正在进行，请等待后再开始练习。"))</p>
+            }
+            @if (PracticeBusy)
+            {
+                <button class="text-button" type="button" @onclick="OnCancelPractice">@Text.T("Cancel Practice observation", "取消练习监听")</button>
+            }
+            @if (!string.IsNullOrWhiteSpace(PracticeMessage)) { <p role="status">@UiMessageText.Translate(PracticeMessage, Text.Language)</p> }
+            @if (SavedRaceAvailable)
+            {
+                <button class="event-launch-alternative" type="button" disabled="@StartDisabled" @onclick="OnStart">@(Projection.Series is not null ? Text.T("Restart series instead", "改为重新开始系列赛") : Text.T("Start a new weekend instead", "改为开始新赛事周末")) <span aria-hidden="true">↗</span></button>
+            }
+            @if (!SavedRaceAvailable && !ConnectionReady) { <p class="event-launch-warning" role="status">@Text.T("Start LMU to begin a race.", "启动 LMU 以开始比赛。")</p> }
+            else if (ConnectionReady && (!CarReady || !CanBeginWeekend)) { <p class="event-launch-warning" role="status">@UiMessageText.Translate(SessionBlockedReason, Text.Language)</p> }
+            @if (!string.IsNullOrWhiteSpace(ActionMessage)) { <p role="status">@UiMessageText.Translate(ActionMessage, Text.Language)</p> }
+            @if (Projection.Series is not null && Projection.Detail?.Binding is null)
+            {
+                <button class="text-button" type="button" disabled="@StartBusy" @onclick="OnCloseSeries">@Text.T("Abandon series…", "放弃系列赛…")</button>
+                <p>@Text.T("Settled rounds and points are kept; remaining rounds will not be run.", "已结算的轮次和积分会保留；剩余轮次将不再进行。")</p>
+            }
+            @if (CanViewWeekendSummary)
+            {
+                @if (!Projection.IsEnrolled && !CanManageExistingAttempt)
+                {
+                    <p class="career-replay-note">@Text.T("Race again to earn unclaimed stars. Each star target is awarded once.", "再次参赛可获取尚未获得的星数。每个星级目标只能获得一次。")</p>
+                }
+                <button class="text-button" type="button" @onclick="OnViewWeekendSummary">@Text.T("View last weekend summary", "查看上次赛事周末摘要")</button>
+            }
+        </div>
+        }
+        else
+        {
+            <p class="detail-footnote">@Text.T("Round details only. Start or continue the current round from the series overview.", "当前仅查看此分站详情。请从系列赛总览开始或继续当前分站。")</p>
+        }
+    </section>
+}
+else
+{
+    <section class="event-detail career-event-detail" aria-labelledby="career-event-title">
+        <div class="detail-overline"><span>@Text.T("CAREER EVENT", "生涯赛事")</span><span>@Text.T("NOT AVAILABLE", "不可用")</span></div>
+        <h2 id="career-event-title">@Text.T("No event loaded", "未加载赛事")</h2>
+        <p class="career-inline-warning" role="alert">@UiMessageText.Translate(Projection.ContentUnavailableReason, Text.Language)</p>
+    </section>
+}
+
+@code {
+    [Parameter] public string? Description { get; set; }
+    [Parameter] public string? DescriptionZh { get; set; }
+    private string? Briefing => Text.Language == LMUPowerPack.Ui.UiLanguage.Chinese && !string.IsNullOrWhiteSpace(DescriptionZh) ? DescriptionZh : Description;
+    private static string RequirementClass(bool unmet) => unmet ? "state-pill is-unmet" : "state-pill";
+    private string RequirementLabel(string label, bool unmet) => unmet ? Text.T("{0} · UNMET", "{0} · 未满足", label) : label;
+    private string TrackRequirementLabel => !ConnectionReady ? Text.T("Track ownership unconfirmed", "赛道所有权待确认")
+        : TrackBlockedReason.Length > 0 ? UiMessageText.Translate(TrackBlockedReason, Text.Language)
+        : IsSeriesOverview ? Text.T("Required tracks owned", "已拥有所需赛道") : Text.T("Track owned", "已拥有赛道");
+    [Parameter] public CareerEventCardView? RoundProjection { get; set; }
+    [Parameter] public EventCallback<StageId?> OnSelectRound { get; set; }
+    [Parameter] public bool CanLaunchSelectedRound { get; set; } = true;
+    private CareerEventCardView Display => RoundProjection ?? Projection;
+    private bool IsSeriesOverview => RoundProjection is null && !Projection.Rounds.IsDefaultOrEmpty;
+    private LMUPowerPack.Settlement.Career.CareerGoalView[] DisplayGoals => Display.Goals
+        .Where(goal => !IsSeriesOverview || !Projection.Rounds.Any(round => round.Goals.Any(target => target.Id == goal.GoalId))).ToArray();
+    private bool SavedRaceAvailable => Projection.WeekendInProgress;
+    private bool ExistingWeekend => !CanSwitchWeekend && (CanManageExistingAttempt || Projection.IsEnrolled && Projection.Detail?.Binding is not null);
+    private bool StartDisabled => (StartBusy && !CanManageExistingAttempt) || !ConnectionReady || !CarReady || !CanBeginWeekend;
+    private string StartLabel => PracticeBusy ? Text.T("Practice in progress", "练习进行中")
+        : CanSwitchWeekend ? Text.T("Switch to this event", "切换到此赛事")
+        : StartBusy ? Text.T("Updating weekend…", "正在处理比赛…")
+        : Projection.Series is { } next && Projection.Detail?.Binding is null ? Text.T("Start round {0}", "开始第 {0} 轮", next.RoundIndex)
+        : ExistingWeekend ? Projection.Series is not null ? Text.T("Restart series", "重新开始系列赛") : Text.T("Start new weekend", "开始新赛事周末")
+        : !Projection.Rounds.IsDefaultOrEmpty ? Text.T("Start series", "开始系列赛") : Text.T("Qualify & race", "排位赛和正赛");
+    [Parameter, EditorRequired] public CareerEventCardView Projection { get; set; } = default!;
+    [Parameter] public bool ConnectionReady { get; set; }
+    [Parameter] public bool CarReady { get; set; }
+    [Parameter] public string TrackBlockedReason { get; set; } = "";
+    [Parameter] public bool CanBeginWeekend { get; set; }
+    [Parameter] public bool CanManageExistingAttempt { get; set; }
+    [Parameter] public string SessionBlockedReason { get; set; } = "";
+    [Parameter] public IReadOnlyList<LmuGarageCar> SeasonCars { get; set; } = [];
+    [Parameter] public LmuGridPreview? GridPreview { get; set; }
+    [Parameter] public bool PracticeEnabled { get; set; }
+    [Parameter] public string PracticeBlockedReason { get; set; } = "Independent practice execution is not enabled yet. It cannot use the formal settlement pipeline.";
+    [Parameter] public EventCallback OnPractice { get; set; }
+    [Parameter] public bool PracticeBusy { get; set; }
+    [Parameter] public string PracticeMessage { get; set; } = "";
+    [Parameter] public EventCallback OnCancelPractice { get; set; }
+    [Parameter] public EventCallback OnStart { get; set; }
+    [Parameter] public EventCallback OnOpenResume { get; set; }
+    [Parameter] public bool ResumeBusy { get; set; }
+    [Parameter] public string ResumeMessage { get; set; } = "";
+    [Parameter] public bool StartBusy { get; set; }
+    [Parameter] public bool CanSwitchWeekend { get; set; }
+    [Parameter] public string ActionMessage { get; set; } = "";
+    [Parameter] public bool CanViewWeekendSummary { get; set; }
+    [Parameter] public EventCallback OnViewWeekendSummary { get; set; }
+    [Parameter] public string SeriesCarName { get; set; } = "";
+    [Parameter] public EventCallback OnCloseSeries { get; set; }
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

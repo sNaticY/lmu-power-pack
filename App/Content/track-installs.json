@@ -1,0 +1,91 @@
+[
+  {
+    "trackAssetId": "8e6631e3e280b65e3fcb058757e81b10e7590c69",
+    "sceneDesc": "IMOLAWEC",
+    "relativeTrackData": "ImolaWEC_2024/1.31/layoutImola.mas"
+  },
+  { "trackAssetId": "7679c21fcd99f94599d244cdd65e7c9d48da707f", "sceneDesc": "IMOLAELMS", "relativeTrackData": "ImolaWEC_2024/1.31/layoutImolaELMS.mas" },
+  {
+    "trackAssetId": "34ee4cb60ebae614a486a76613cae9c0526c6e02",
+    "sceneDesc": "COTAWEC",
+    "relativeTrackData": "CotAWEC_2024/1.29/layoutCota.mas"
+  },
+  {
+    "trackAssetId": "5fa6173637e605517bcaea929fbe3997ffc62021",
+    "sceneDesc": "INTERLAGOSWEC",
+    "relativeTrackData": "Interlagos_2024/1.31/layoutInterlagos.mas"
+  },
+  {
+    "trackAssetId": "2118632d6df251af17f0e22404ec7ec946197aea",
+    "sceneDesc": "QATARWEC",
+    "relativeTrackData": "Qatar_2024/1.29/layoutQatar.mas"
+  },
+  {
+    "trackAssetId": "d852c6b6d819dfb077a25c2a0e7eca927d1b9d79",
+    "sceneDesc": "PORTIMAOWEC",
+    "relativeTrackData": "PortimaoWEC_2023/1.27/layoutPortimao.mas"
+  },
+  {
+    "trackAssetId": "db4d93f7b678d1cb12349c75858bc5724819ecab",
+    "sceneDesc": "SEBRINGWEC",
+    "relativeTrackData": "Sebring_2023/1.29/layoutSebring.mas"
+  },
+  {
+    "trackAssetId": "be032d2eac22f32a2110e1eaa6a779d95046bb91",
+    "sceneDesc": "SEBRINGWEC_SCHOOL",
+    "relativeTrackData": "Sebring_2023/1.29/layoutSchool.mas"
+  },
+  {
+    "trackAssetId": "8d06f9cd77b5346646d89cd912087c5bce4f46ab",
+    "sceneDesc": "FUJIWEC",
+    "relativeTrackData": "FujiWEC_2023/1.29/layoutFuji.mas"
+  },
+  {
+    "trackAssetId": "6c01c2bba8c97798950b12756de021f34bcf7ba9",
+    "sceneDesc": "MONZAWEC",
+    "relativeTrackData": "Monza_2023/1.31/layoutMonza.mas"
+  },
+  {
+    "trackAssetId": "8c6c42430d96029ed5085a57048bf1094df9ea7a",
+    "sceneDesc": "BAHRAINWEC_ENDCE",
+    "relativeTrackData": "BahrainWEC_2023/1.27/layoutEndurance.mas"
+  },
+  {
+    "trackAssetId": "6c6ce5b3edff7201d9c85192d74ca6646eea4398",
+    "sceneDesc": "BAHRAINWEC",
+    "relativeTrackData": "BahrainWEC_2023/1.27/layoutBahrain.mas"
+  },
+  {
+    "trackAssetId": "2aafcc7f60619a5426d1e03ce3e2161d1e11e92e",
+    "sceneDesc": "BAHRAINWEC_OUTER",
+    "relativeTrackData": "BahrainWEC_2023/1.27/layoutOuter.mas"
+  },
+  {
+    "trackAssetId": "16845c4c1e9a97b4616f413449b931a26cb7a978",
+    "sceneDesc": "BAHRAINWEC_PADDOCK",
+    "relativeTrackData": "BahrainWEC_2023/1.27/layoutPaddock.mas"
+  },
+  {
+    "trackAssetId": "78946e74e6ba3f200fdacd65cfc1a90e6215671b",
+    "sceneDesc": "SPAWEC",
+    "relativeTrackData": "Spa_2023/1.31/layoutSpa.mas"
+  },
+  {
+    "trackAssetId": "70b17373d6f765999f418ed994c797654f59b511",
+    "sceneDesc": "SPAWEC_ENDCE",
+    "relativeTrackData": "Spa_2023/1.31/layoutSpaEnd.mas"
+  },
+  { "trackAssetId": "429a54089c4801f6e87dc052443f77997abdfa7c", "sceneDesc": "DAYTONARC", "relativeTrackData": "Daytona_2026/1.09/layoutDaytona.mas" },
+  { "trackAssetId": "5b189f576c70dfc7fa5ff10e2b223093b26a418e", "sceneDesc": "LAGUNASECA", "relativeTrackData": "LagunaSeca_2026/1.05/layoutLaguna.mas" },
+  { "trackAssetId": "8e7be796906b86cb941a6d5bbaf1a189be29fd8e", "sceneDesc": "ROADATLANTA", "relativeTrackData": "RoadAtlanta_2026/1.03/layoutRoadAtlanta.mas" },
+  { "trackAssetId": "b4bee1d62bb51c79911469f50fbf6baa2537bfbc", "sceneDesc": "LONGBEACH", "relativeTrackData": "LongBeach_2026/1.03/layoutLongBeach.mas" },
+  { "trackAssetId": "5a7ab91f01113fced93efc648e17d65f13086d59", "sceneDesc": "SILVERSTONEWEC", "relativeTrackData": "Silverstone_2025/1.13/layoutWEC.mas" },
+  { "trackAssetId": "44f78cdc6bda89f18a7cebaa4f5199e49a53965c", "sceneDesc": "SILVERSTONEELMS", "relativeTrackData": "Silverstone_2025/1.13/layoutELMS.mas" },
+  { "trackAssetId": "3d312355eeb57e9e63d2d630af3f967b38aaeb21", "sceneDesc": "PAULRICARDELMS", "relativeTrackData": "PaulRicard_2025/1.11/layoutELMS.mas" },
+  { "trackAssetId": "88d7aea1a86718ddf82b30b2157af49b4fd56b9e", "sceneDesc": "BARCELONAELMS", "relativeTrackData": "Barcelona_2025/1.05/layoutELMS.mas" },
+  {
+    "trackAssetId": "622df0f0ffaf8ec9ec19f047608fa37c3e340a9a",
+    "sceneDesc": "LEMANSWEC",
+    "relativeTrackData": "LeMans_2023/1.37/layoutLeMans.mas"
+  }
+]

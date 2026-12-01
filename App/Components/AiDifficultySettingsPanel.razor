@@ -1,0 +1,78 @@
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Persistence
+@using LMUPowerPack.Settlement.Career
+@inject OfficialCareerCoordinator Careers
+
+<div class="settings-section-title"><span>02</span><h3>@Text.T("AI DIFFICULTY", "AI 难度")</h3><small>@Text.T("CURRENT CAREER", "当前生涯")</small></div>
+@if (Career?.Entry is { IsRated: true } entry)
+{
+    <div class="settings-ai">
+        <div class="settings-ai-heading">
+            <label for="career-ai-difficulty">@Text.T("Opponent strength", "对手强度")<small>@Text.T("Baseline AI {0} · {1}", "基础 AI {0} · {1}", entry.InitialAi!.Value, UiMessageText.AiSourceLabel(entry.AiSource, Text.Language))</small></label>
+            <output for="career-ai-difficulty">@difficulty<small>@(difficulty - entry.InitialAi.Value == 0 ? "±0" : (difficulty - entry.InitialAi.Value).ToString("+0;-0"))</small></output>
+        </div>
+        <div class="settings-ai-slider" style="@BaselineStyle(entry)">
+            <input id="career-ai-difficulty" type="range" min="@Minimum(entry)" max="@Maximum(entry)" step="1" @bind="difficulty" @bind:event="oninput" @bind:after="ClearMessage" @onchange="SaveAsync" disabled="@(!CanChange || saving)" aria-describedby="career-ai-help" />
+            <span class="settings-ai-baseline" aria-hidden="true"></span>
+        </div>
+        <div class="settings-ai-scale" aria-hidden="true"><span>@Minimum(entry)</span><span>@Text.T("BASE {0}", "基准 {0}", entry.InitialAi.Value)</span><span>@Maximum(entry)</span></div>
+        <p id="career-ai-help" class="settings-ai-help">@Text.T("Adjust up to 5 points either side of your baseline, in whole numbers within 75–100. Applies to new sessions; a started weekend or saved race keeps its AI.", "可在基础值上下最多调整 5 点，仅限整数，总范围 75–100。用于新开节次；已开始的周末或存档保持原有 AI。")</p>
+        <div class="settings-ai-actions">
+            <button class="text-button" type="button" disabled="@(!CanChange || saving || difficulty == entry.InitialAi)" @onclick="ResetAsync">@Text.T("Reset to baseline", "恢复基础值")</button>
+            <small class="settings-ai-save-state" role="status">@(saving ? Text.T("Saving…", "正在保存…") : saved ? Text.T("Saved", "已保存") : Text.T("Changes save automatically", "调整后自动保存"))</small>
+        </div>
+    </div>
+}
+else
+{
+    <p class="settings-empty">@Text.T("Complete placement or confirm manual initial AI to adjust difficulty here.", "完成定级或确认手动初始 AI 后，即可在此调整难度。")</p>
+}
+@if (!string.IsNullOrEmpty(error)) { <p class="career-action-message" role="alert">@error</p> }
+
+@code {
+    [Parameter] public CareerSummary? Career { get; set; }
+    [Parameter] public bool CanChange { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; }
+    private CareerId? loadedCareerId;
+    private CareerEntry? loadedEntry;
+    private int difficulty;
+    private bool saving, saved;
+    private string? error;
+    private static int Minimum(CareerEntry entry) => Math.Max(75, entry.InitialAi!.Value - 5);
+    private static int Maximum(CareerEntry entry) => Math.Min(100, entry.InitialAi!.Value + 5);
+    private static string BaselineStyle(CareerEntry entry) => FormattableString.Invariant(
+        $"--ai-baseline-position: {1.0 * (entry.InitialAi!.Value - Minimum(entry)) / (Maximum(entry) - Minimum(entry))}");
+
+    protected override void OnParametersSet()
+    {
+        if (loadedCareerId == Career?.CareerId && loadedEntry == Career?.Entry) return;
+        loadedCareerId = Career?.CareerId;
+        loadedEntry = Career?.Entry;
+        difficulty = loadedEntry?.IsRated == true ? loadedEntry.EffectiveAi(0) : 75;
+        ClearMessage();
+    }
+
+    private void ClearMessage() { saved = false; error = null; }
+    private async Task ResetAsync()
+    {
+        if (!CanChange || saving || Career?.Entry is not { IsRated: true } entry) return;
+        difficulty = entry.InitialAi!.Value;
+        await SaveAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!CanChange || saving || Career is not { Entry: { IsRated: true } entry } career) return;
+        saving = true;
+        ClearMessage();
+        try
+        {
+            await Careers.SetAiAdjustmentAsync(career.CareerId, difficulty - entry.InitialAi!.Value, career.Revision);
+            await OnChanged.InvokeAsync();
+            saved = true;
+        }
+        catch (Exception ex) { error = ex.Message; }
+        finally { saving = false; }
+    }
+}

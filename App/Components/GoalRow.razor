@@ -1,0 +1,11 @@
+@using LMUPowerPack.Domain
+@using LMUPowerPack.App.Ui.Career
+<div class="goal-row"><span class="goal-star">✦@(Goal.Stars > 1 ? $" ×{Goal.Stars}" : "")</span><span>@CareerDisplayText.GoalDescription(Goal.Predicate, Goal.Title, Text.Language)</span><span class="goal-state @(IsClaimed && !IsDraft ? "claimed" : "unclaimed")">@(IsDraft ? Text.T("NOT RECORDED", "未记录") : IsClaimed ? Text.T("CLAIMED", "已获得") : Text.T("NOT CLAIMED", "未获得"))</span></div>
+@code {
+    [Parameter, EditorRequired] public GoalDefinition Goal { get; set; } = default!;
+    [Parameter, EditorRequired] public CareerState Career { get; set; } = default!;
+    [Parameter] public bool IsDraft { get; set; }
+    private bool IsClaimed => !IsDraft && Career.ClaimedGoals.Contains(Goal.Id);
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

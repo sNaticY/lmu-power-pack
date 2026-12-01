@@ -1,0 +1,88 @@
+@using LMUPowerPack.App.Ui.Official
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Persistence
+
+<section class="career-results-block" aria-labelledby="review-actions-heading">
+    <div class="section-title" id="review-actions-heading">@Text.T("EVIDENCE REVIEW / AUDIT DECISIONS", "证据审核 / 审核决定")</div>
+    <p>@Text.T("After verifying archived evidence, you may explicitly accept anomalies or reject them. An audit decision does not authorize settlement, award rewards, change safety rating, or release the current attempt.", "核验已归档证据后，可明确接受异常或拒绝。审核裁决不授权结算、不发奖、不修改安全分，也不释放当前尝试。")</p>
+    <button class="text-button" type="button" disabled="@(Busy || Workspace?.HasExecution != true)" @onclick="Verify">@Text.T("Verify review evidence", "核验审核证据")</button>
+    @if (Workspace is { } workspace)
+    {
+        @foreach (var review in workspace.Reviews)
+        {
+            <article class="career-receipt" @key="review.Id">
+                <b>@review.Context.Kind · @review.Status</b>
+                <p>@review.Context.SessionId.Value · evidence @review.Evidence.Fingerprint</p>
+                @if (review.Evaluation is { } evaluation)
+                {
+                    <p>@(evaluation.EvidenceReadable ? "Evidence readable" : "Evidence unavailable") · @evaluation.Issues.Length issue(s)</p>
+                    @foreach (var issue in evaluation.Issues) { <p>@issue.Code · @issue.Field</p> }
+                    <small>Evaluation: @evaluation.Fingerprint</small>
+                }
+                else { <p>@Text.T("Verify evidence before choosing a decision.", "请先核验证据，再作出决定。")</p> }
+                @foreach (var decision in review.Decisions)
+                {
+                    <p>@decision.Kind · @decision.AtUtc.ToLocalTime().ToString("g") · @decision.Reason</p>
+                }
+                <button class="text-button" type="button" disabled="@(!CanDecide(review, OfficialReviewDecisionKind.AcceptAnomalies))" @onclick="() => Ask(review.Id, OfficialReviewDecisionKind.AcceptAnomalies)">@Text.T("Accept anomalies for audit…", "接受异常以供审核…")</button>
+                <button class="text-button" type="button" disabled="@(!CanDecide(review, OfficialReviewDecisionKind.Reject))" @onclick="() => Ask(review.Id, OfficialReviewDecisionKind.Reject)">@Text.T("Reject review…", "拒绝审核…")</button>
+            </article>
+        }
+    }
+    @if (pending is { } confirmation)
+    {
+        <div class="career-inline-warning" role="alertdialog" aria-label="@Text.T("Confirm review decision", "确认审核决定")">
+            <p>@confirmation.Kind · @confirmation.ReviewId</p>
+            <p>@Text.T("This records only a manual decision on the evidence above; it does not mean the result can be settled. Give a reason and confirm.", "仅记录上述证据的人工审核决定，不表示结果可结算。请说明理由并确认。")</p>
+            <label for="review-decision-reason">@Text.T("Decision reason", "决定理由")</label>
+            <textarea id="review-decision-reason" maxlength="2000" @bind="reason"></textarea>
+            <button type="button" disabled="@(Busy || string.IsNullOrWhiteSpace(reason))" @onclick="Confirm">@Text.T("Confirm audit decision", "确认审核决定")</button>
+            <button type="button" @onclick="Cancel">@Text.T("Keep review unchanged", "保持审核不变")</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public OfficialWorkspace? Workspace { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnVerify { get; set; }
+    [Parameter] public EventCallback<OfficialReviewDecisionRequest> OnDecide { get; set; }
+    private OfficialReviewDecisionRequest? pending;
+    private OfficialWorkspace? confirmationWorkspace;
+    internal string reason = "";
+
+    protected override void OnParametersSet()
+    {
+        if (Busy || !ReferenceEquals(confirmationWorkspace, Workspace)) Cancel();
+    }
+
+    private bool CanDecide(OfficialReviewCase review, OfficialReviewDecisionKind kind) =>
+        !Busy && Workspace?.SelectedCareerId == review.Context.CareerId
+        && review.Status == OfficialReviewStatus.PendingAdjudication && review.Evaluation is { } evaluation
+        && (kind != OfficialReviewDecisionKind.AcceptAnomalies || evaluation.EvidenceReadable)
+        && !review.Decisions.Any(d => d.Kind == kind && d.EvaluationFingerprint == evaluation.Fingerprint);
+
+    private Task Verify() { Cancel(); return !Busy && Workspace?.HasExecution == true ? OnVerify.InvokeAsync() : Task.CompletedTask; }
+    internal void Ask(string reviewId, OfficialReviewDecisionKind kind)
+    {
+        Cancel();
+        var review = Workspace?.Reviews.SingleOrDefault(r => r.Id == reviewId);
+        if (!Enum.IsDefined(kind) || review is null || !CanDecide(review, kind)) return;
+        pending = new(Guid.NewGuid(), review.Id, review.SubjectFingerprint, review.Evaluation!.Fingerprint,
+            review.Version, Workspace!.Revision, kind, "");
+        confirmationWorkspace = Workspace;
+    }
+    internal Task Confirm()
+    {
+        var request = pending;
+        var review = Workspace?.Reviews.SingleOrDefault(r => r.Id == request?.ReviewId);
+        var valid = request is not null && ReferenceEquals(confirmationWorkspace, Workspace)
+            && review is not null && CanDecide(review, request.Kind) && !string.IsNullOrWhiteSpace(reason);
+        var text = reason.Trim();
+        Cancel();
+        return valid ? OnDecide.InvokeAsync(request! with { Reason = text }) : Task.CompletedTask;
+    }
+    internal void Cancel() { pending = null; confirmationWorkspace = null; reason = ""; }
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

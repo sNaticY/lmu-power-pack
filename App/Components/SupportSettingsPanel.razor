@@ -1,0 +1,135 @@
+@implements IDisposable
+@using System.Net
+@using LMUPowerPack.App.Diagnostics
+@inject SupportService Support
+@inject SentryFeedbackSender Sender
+
+<section class="diagnostics-settings support-settings" aria-label="@Text.T("Feedback", "反馈")">
+    <label class="diagnostics-toggle-row" for="feedback-diagnostics-toggle">
+        <span class="diagnostics-toggle-label"><b>@Text.T("Include diagnostics", "包含诊断信息")</b><small>@Text.T("Add app details and sanitized logs.", "附上应用信息和脱敏日志。")</small></span>
+        <span class="diagnostics-toggle">
+            <input id="feedback-diagnostics-toggle" type="checkbox" role="switch" @bind="includeDiagnostics" disabled="@(busy || Sent)" />
+            <span class="diagnostics-toggle-track" aria-hidden="true"></span>
+        </span>
+    </label>
+    <div class="support-form">
+        <label>@Text.T("Title", "标题")<input maxlength="200" @bind="title" @bind:event="oninput" @bind:after="Edited" disabled="@(busy || Sent)" /></label>
+        <label>@Text.T("Message", "正文")<textarea rows="7" maxlength="8000" @bind="body" @bind:event="oninput" @bind:after="Edited" disabled="@(busy || Sent)"></textarea></label>
+        @if (SentryFeedbackSender.MessageLength(Draft) >= 3687)
+        {
+            <small aria-live="polite">@Text.T("Title and message: {0} / 4096", "标题与正文合计：{0} / 4096", SentryFeedbackSender.MessageLength(Draft))</small>
+        }
+        <small>@Text.T("Send shares your text and app version with Sentry. Diagnostics are attached only if selected. Check your text for private information first.", "点击发送会将正文与应用版本提交到 Sentry，仅在勾选后附上诊断包。发送前请检查正文中的私人信息。")</small>
+        <div class="diagnostics-actions">
+            <button type="button" class="primary-button" disabled="@(busy || Sent || !Sender.IsAvailable)" @onclick="SendFeedbackAsync">@(busy && sending ? Text.T("Sending…", "正在发送…") : Text.T("Send feedback", "发送反馈"))</button>
+            <button type="button" class="text-button" disabled="@(busy || Sent)" @onclick="SaveFeedbackAsync">@(busy && !sending ? Text.T("Saving…", "正在保存…") : Text.T("Save locally", "保存到本地"))</button>
+        </div>
+        @if (!Sender.IsAvailable) { <small>@Text.T("Sending is unavailable in this offline test window. You can still save locally.", "此离线测试窗口已禁用发送，仍可保存到本地。")</small> }
+    </div>
+    @if (feedback is { } saved)
+    {
+        <div class="support-result" role="status">
+            <b>@(Sent ? Text.T("Feedback submitted to Sentry", "反馈已提交到 Sentry") : Text.T("Local copy saved", "本地副本已保存"))</b>
+            @if (prepared is { } submission)
+            {
+                <small>@Text.T("Report ID", "反馈编号")</small><code>@submission.ReportId</code>
+            }
+            <div class="diagnostics-actions">
+                <button type="button" class="text-button" @onclick="() => Open(() => Support.OpenFeedbackFolder(saved))">@Text.T("Open folder", "打开目录")</button>
+                <button type="button" class="text-button" @onclick="() => Open(Support.OpenIssue)">@Text.T("Open GitHub Issues", "打开 GitHub Issues") ↗</button>
+                <button type="button" class="text-button" @onclick="() => Open(Support.OpenEmail)">@Text.T("Contact by email", "通过邮箱联系") ↗</button>
+                @if (Sent) { <button type="button" class="text-button" @onclick="NewFeedback">@Text.T("Write another feedback", "再写一条反馈")</button> }
+            </div>
+        </div>
+    }
+    @if (error.Length > 0) { <p role="alert">@error</p> }
+</section>
+
+@code {
+    [CascadingParameter(Name = "UiLanguage")] private UiLanguage Language { get; set; }
+    private bool busy, sending, includeDiagnostics, lengthError;
+    private string title = "", body = "", error = "";
+    private FeedbackExport? feedback;
+    private FeedbackDraft? savedDraft;
+    private PreparedFeedback? prepared;
+    private readonly CancellationTokenSource lifetime = new();
+    private FeedbackDraft Draft => new(title, body, includeDiagnostics);
+    private bool Sent => prepared?.Accepted == true;
+
+    private bool Validate(bool send)
+    {
+        error = "";
+        lengthError = false;
+        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(body))
+            error = Text.T("Enter a title and message first.", "请先填写标题和正文。");
+        else if (title.Length > 200 || body.Length > 8000)
+            error = Text.T("Use up to 200 characters for the title and 8,000 for the message.", "标题最多 200 字符，正文最多 8,000 字符。");
+        else if (send && !SentryFeedbackSender.MessageFits(Draft))
+        {
+            lengthError = true;
+            error = Text.T("This feedback is too long for Sentry. Shorten the title and message (up to 4,096 characters combined; some languages may reach the size limit sooner), or save a local copy.", "反馈内容超过 Sentry 的发送限制，请缩短标题和正文（合计最多 4,096 字符，部分语言可能更早达到大小限制），也可先保存本地副本。");
+        }
+        return error.Length == 0;
+    }
+
+    private void Edited()
+    {
+        if (lengthError && SentryFeedbackSender.MessageFits(Draft)) { error = ""; lengthError = false; }
+    }
+
+    private async Task EnsureLocalCopyAsync(FeedbackDraft draft)
+    {
+        if (feedback is not null && savedDraft == draft) return;
+        var saved = await Support.SaveFeedbackAsync(draft);
+        feedback = saved;
+        savedDraft = draft;
+        prepared = null;
+    }
+
+    private async Task SendFeedbackAsync()
+    {
+        if (busy || Sent || !Sender.IsAvailable || !Validate(send: true)) return;
+        busy = sending = true;
+        var token = lifetime.Token;
+        try
+        {
+            var draft = Draft;
+            await EnsureLocalCopyAsync(draft);
+            prepared ??= await Sender.PrepareAsync(draft, feedback!, token);
+            await Sender.SendAsync(prepared, token);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            error = Text.T("Sentry reported a feedback or attachment limit. Your local copy is saved; try again later.", "Sentry 提示反馈或附件达到限额。本地副本已保留，请稍后重试。");
+        }
+        catch (Exception) when (!lifetime.IsCancellationRequested)
+        {
+            error = feedback is null
+                ? Text.T("Could not prepare feedback. Check free space and folder permissions.", "无法准备反馈，请检查剩余空间和目录权限。")
+                : Text.T("Could not confirm submission. Your local copy is kept. Retry uses the same report ID while the text and diagnostics choice stay unchanged.", "未能确认提交成功，本地副本已保留。保持正文和诊断选项不变时，重试会沿用同一反馈编号。");
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { busy = sending = false; }
+    }
+
+    private async Task SaveFeedbackAsync()
+    {
+        if (busy || Sent || !Validate(send: false)) return;
+        busy = true;
+        try { await EnsureLocalCopyAsync(Draft); }
+        catch (Exception) { error = Text.T("Could not save feedback. Check free space and folder permissions.", "无法保存反馈，请检查剩余空间和目录权限。"); }
+        finally { busy = false; }
+    }
+    private void NewFeedback()
+    {
+        feedback = null; savedDraft = null; prepared = null;
+        title = body = error = ""; includeDiagnostics = lengthError = false;
+    }
+    private void Open(Action action)
+    {
+        error = "";
+        try { action(); }
+        catch (Exception) { error = Text.T("Could not open the folder, browser or email app. Contact {0}.", "无法打开目录、浏览器或邮件应用，可联系 {0}。", ErrorReportingService.ContactEmail); }
+    }
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

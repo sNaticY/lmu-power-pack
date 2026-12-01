@@ -1,0 +1,79 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@using LMUPowerPack.App.Ui.Career
+@using LMUPowerPack.Domain
+
+<div class="modal-scrim" @onclick="() => OnClose.InvokeAsync()">
+    <section class="career-modal weekend-summary-modal" role="dialog" aria-modal="true" aria-labelledby="weekend-summary-title" tabindex="-1" @ref="dialog" @onclick:stopPropagation="true" @onkeydown="HandleKeyDown">
+        <button class="modal-close" type="button" aria-label="@Text.T("Close weekend summary", "关闭赛事周末摘要")" @onclick="() => OnClose.InvokeAsync()">×</button>
+        <div class="eyebrow">@Text.T("WEEKEND COMPLETE", "赛事周末已结束") <span>/</span> @Text.T("VERIFIED RESULTS", "已核验成绩")</div>
+        <h2 id="weekend-summary-title">@Summary.Title <em>@Text.T("debrief.", "赛后摘要。")</em></h2>
+        <p class="modal-intro">@Text.T("Settled from verified results", "已根据核验成绩结算") · @Summary.CompletedAtUtc.ToLocalTime().ToString("yyyy-MM-dd · HH:mm")<br />@Text.T("Safety rating and stars are saved.", "安全评分和星数已保存。")</p>
+        <div class="weekend-session-cards">
+            @foreach (var session in Summary.Sessions)
+            {
+                <section class="weekend-session-card" aria-label="@Text.T("{0} summary", "{0}摘要", SessionLabel(session.SessionLabel))">
+                    <div class="weekend-session-heading"><h3>@SessionLabel(session.SessionLabel)</h3><span>@CareerDisplayText.ResultStatusLabel(session.Status, Text.Language)</span></div>
+                    <div class="weekend-position"><b>@session.PositionLabel</b><span>@Text.T("CLASS FINISH", "组别完赛名次")</span></div>
+                    <dl class="result-detail-facts">
+                        <div><dt>@Text.T("Class grid → finish", "组别发车 → 完赛")</dt><dd>@Position(session.ClassGridPosition) → @session.PositionLabel</dd></div>
+                        <div><dt>@Text.T("Overall grid → finish", "总排名发车 → 完赛")</dt><dd>@Position(session.OverallGridPosition) → @Position(session.OverallPosition)</dd></div>
+                        <div><dt>@Text.T("Laps completed", "完成圈数")</dt><dd>@(session.Laps?.ToString() ?? Text.T("Not reported", "未报告"))</dd></div>
+                        <div><dt>@Text.T("Your best lap", "你的最佳圈速")</dt><dd>@(session.BestLap?.ToString(@"m\:ss\.fff") ?? Text.T("Not reported", "未报告"))</dd></div>
+                        <div><dt>@Text.T("Actual X", "实际 X")</dt><dd>@(session.ActualX?.ToString() ?? Text.T("Unavailable", "不可用"))</dd></div>
+                        @if (session.DnfExtraX is > 0)
+                        {
+                            <div><dt>@Text.T("DNF extra X", "DNF 额外 X")</dt><dd>+@session.DnfExtraX</dd></div>
+                        }
+                        <div><dt>@Text.T("Safety change", "安全评分变化")</dt><dd class="@(session.SafetyChange is > 0 ? "safety-gain" : session.SafetyChange is < 0 ? "safety-loss" : "")">@CareerDisplayText.ResultStatusLabel(session.Safety, Text.Language)</dd></div>
+                        <div><dt>@Text.T("Safety before → after", "安全评分变化前 → 后")</dt><dd>@(session.SafetyRating is { } rating ? $"{rating.BeforeLabel} → {rating.AfterLabel}" : Text.T("Unavailable", "不可用"))</dd></div>
+                    </dl>
+                    @if (!string.IsNullOrWhiteSpace(session.Car)) { <p class="weekend-car">@session.Car</p> }
+                </section>
+            }
+        </div>
+        <div class="weekend-awards">
+            <div>
+                <h3>@Text.T("Weekend safety", "赛事周末安全评分")</h3>
+                <p>@(Summary.Sessions.All(s => s.SafetyRating is not null)
+                    ? $"{Summary.Sessions[0].SafetyRating!.BeforeLabel} → {Summary.Sessions[^1].SafetyRating!.AfterLabel}" : Text.T("Before/after unavailable", "变化前后评分不可用"))</p>
+                <small>@Text.T("Safety is scored separately from finishing position and stars, using verified driving and incidents in each session. X is the scored incident total, not the number of contact reports. Any DNF extra is listed separately. Small changes still count even when the header rounds to the same two decimals.", "安全评分与完赛名次和星数分开计算，依据各节次已核验的驾驶和事故。X 是计分事故总数，不是接触报告数量。DNF 额外分值单独列出。即使标题四舍五入到两位小数后相同，微小变化仍会计入。")</small>
+            </div>
+            @if (Summary.Sessions.FirstOrDefault(s => s.Kind == SessionKind.Race) is { } race)
+            {
+                <section aria-label="@Text.T("Weekend stars", "赛事周末星数")">
+                    <h3>@Text.T("Stars", "星数") <span>+@race.AwardedStars</span></h3>
+                    <p>@CareerDisplayText.StarsExplanation(race, Text.Language)</p>
+                    @foreach (var goal in race.Goals)
+                    {
+                        <div class="weekend-goal"><span>@(goal.Achieved ? "✦" : "☆") @CareerDisplayText.GoalTitle(goal.Title, Text.Language)</span><small>@(goal.Awarded ? Text.T("+{0} star", "+{0} 星", goal.Stars) : goal.Achieved ? Text.T("Already claimed", "已领取") : Text.T("Not achieved", "未达成"))</small></div>
+                    }
+                </section>
+            }
+        </div>
+        <p class="career-replay-note">@Text.T("Race again to earn stars you have not yet claimed.", "再次参赛可获得尚未获得的星星。")</p>
+        <button class="primary-button modal-submit" type="button" @onclick="() => OnClose.InvokeAsync()">@Text.T("OK", "确定")</button>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CareerWeekendSummary Summary { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    private ElementReference dialog;
+    private IJSObjectReference? module;
+    private string Position(int? position) => position is > 0 ? $"P{position}" : Text.T("Not reported", "未报告");
+    private string SessionLabel(string value) => value switch { "Qualifying" => Text.T("Qualifying", "排位赛"), "Race" => Text.T("Race", "正赛"), "Practice" => Text.T("Practice", "练习"), _ => value };
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./dialog.js");
+        await module.InvokeVoidAsync("focusModal", dialog);
+    }
+    private Task HandleKeyDown(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null) await module.DisposeAsync();
+    }
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

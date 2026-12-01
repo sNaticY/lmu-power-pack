@@ -1,0 +1,225 @@
+@implements IDisposable
+@using LMUPowerPack.Artwork
+@using LMUPowerPack.App.Ui
+@inject LmuArtworkService Artwork
+@inject LMUPowerPack.Persistence.LmuSettingsStore Settings
+@inject LmuConnectionGate Connection
+@inject LMUPowerPack.Lmu.ILmuGameLauncher Launcher
+@inject UiPreferencesStore Preferences
+
+@if (!SetupMode)
+{
+    <div class="settings-section-title"><span>05</span><h3>@Text.T("LMU INSTALLATION & ARTWORK", "LMU 安装与素材")</h3></div>
+}
+<p class="@(SetupMode ? "modal-intro" : "settings-empty")">@Text.T("Import track logos and car thumbnails from your LMU installation to complete the career map and car picker. Images stay on this computer.", "从本机 LMU 导入赛道 Logo 和赛车缩略图，用于生涯地图和选车界面。素材仅保存在本机。")</p>
+<p class="@(SetupMode ? "modal-intro" : "settings-empty")">@Text.T("If artwork is missing after an LMU update, use Settings → LMU installation & artwork to import or update it again with one click.", "以后 LMU 版本更新后若发现素材缺失，可在设置 → LMU 安装与素材中一键重新导入、更新素材。")</p>
+@if (initialized && !installationFound)
+{
+    <p class="artwork-install-hint" role="status">@Text.T("LMU was not found automatically. If it is installed, enter its folder below. You can also skip now and import from Settings after installing LMU.", "未自动找到 LMU。如果已经安装，请在下方填写安装目录；尚未安装也可以跳过，以后安装后在设置中导入。")</p>
+}
+<details class="artwork-install-options" open="@(!SetupMode || !installationFound)">
+    <summary>@Text.T("LMU installation folder", "LMU 安装目录")</summary>
+    <label class="artwork-install">@Text.T("Detected automatically; change it if needed.", "已尝试自动检测，如有需要可修改。")<input @bind="installDirectory" disabled="@busy" placeholder="…\steamapps\common\Le Mans Ultimate" /></label>
+    <div class="artwork-actions"><button class="text-button" type="button" disabled="@(busy || !initialized)" @onclick="SaveInstallAsync">@Text.T("Save installation folder", "保存安装目录")</button><small>@Text.T("Used to launch LMU and load career sessions.", "用于启动 LMU 和加载生涯赛事。")</small></div>
+</details>
+<div class="artwork-actions">
+    <button class="primary-button" type="button" disabled="@(busy || !initialized)" @onclick="ImportAsync">@(busy && importing ? Text.T("Importing…", "正在导入…") : Text.T("Import / update artwork", "一键导入／更新素材"))</button>
+</div>
+@if (!string.IsNullOrEmpty(message)) { <p class="career-action-message" role="status">@message</p> }
+@if (hasImported)
+{
+    <div class="artwork-layout-step">
+        <strong>@Text.T("Next: track layouts", "下一步：赛道布局图")</strong>
+        <p>@Text.T("Once LMU reaches its main menu and connects, missing layouts for your owned tracks are imported automatically. Keep this window open; existing layouts are reused.", "LMU 启动进入主菜单并连接后，会自动导入已拥有赛道的缺失布局图。请保持此窗口打开；已有布局图会直接复用。")</p>
+        <div class="artwork-actions">
+            @if (!Connection.CanUseCatalog)
+            {
+                <button class="primary-button" type="button" disabled="@(busy || running || Connection.State.Connected)" @onclick="LaunchAsync">@(running || Connection.State.Connected ? Text.T("Waiting for LMU connection…", "正在等待 LMU 连接…") : Text.T("Start LMU & import layouts", "启动 LMU 并导入布局图"))</button>
+            }
+            <button class="text-button" type="button" disabled="@(busy || !Connection.CanUseCatalog)" @onclick="FillLayoutsAsync">@Text.T("Import missing layouts", "导入缺失布局图")</button>
+        </div>
+        @if (awaitingLayouts && !Connection.CanUseCatalog) { <p role="status">@Text.T("Waiting for LMU. You can start it here or launch it yourself.", "正在等待 LMU，你可以点击上方按钮启动，也可以自行启动游戏。")</p> }
+        @if (!string.IsNullOrEmpty(layoutMessage)) { <p class="career-action-message" role="status">@layoutMessage</p> }
+    </div>
+}
+@if (!SetupMode) { <small class="artwork-cache-path">@Text.T("Local cache: {0}", "本机缓存：{0}", Artwork.DirectoryPath)</small> }
+@if (busy && !string.IsNullOrEmpty(progress)) { <p role="status">@progress</p> }
+@if (!string.IsNullOrEmpty(error)) { <p class="career-action-message" role="alert">@error</p> }
+@if (SetupMode)
+{
+    <div class="artwork-skip-actions">
+        <button class="text-button" type="button" @onclick="() => OnClose.InvokeAsync()">@(layoutsReady ? Text.T("Done · open career map", "完成 · 进入生涯地图") : hasImported ? Text.T("Skip layouts · open career map", "跳过布局导入 · 进入生涯地图") : Text.T("Skip for now · open career map", "暂时跳过 · 进入生涯地图"))</button>
+        <small>@Text.T("You can finish importing or updating artwork in Settings anytime.", "可随时在设置中继续导入或更新素材。")</small>
+    </div>
+}
+
+@code {
+    [Parameter] public bool SetupMode { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage Language { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private string installDirectory = "";
+    private bool busy, importing, disposed, initialized, hasImported, awaitingLayouts, running, installationFound, layoutsReady;
+    private string message = "", layoutMessage = "", error = "", progress = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Connection.Changed += ConnectionChanged;
+        hasImported = Artwork.HasCompletedImport;
+        awaitingLayouts = hasImported;
+        try
+        {
+            var settings = await Settings.LoadAsync(lifetime.Token);
+            installDirectory = Artwork.FindInstallDirectory(settings.InstallDirectory) ?? settings.InstallDirectory ?? "";
+            installationFound = File.Exists(Path.Combine(installDirectory, "Bin", "UI.zip"));
+            running = Launcher.IsRunning;
+            initialized = true;
+            await TryFillLayoutsAsync();
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex.Message; initialized = true; }
+    }
+
+    private void ConnectionChanged(object? sender, EventArgs e)
+    {
+        if (disposed) return;
+        _ = InvokeAsync(async () =>
+        {
+            if (disposed) return;
+            try
+            {
+                running = Launcher.IsRunning;
+                await TryFillLayoutsAsync();
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception ex) { error = ex.Message; }
+            if (!disposed) StateHasChanged();
+        });
+    }
+
+    private Task TryFillLayoutsAsync() => !disposed && initialized && awaitingLayouts && !busy && Connection.CanUseCatalog
+        ? FillLayoutsAsync() : Task.CompletedTask;
+
+    private async Task ImportAsync()
+    {
+        if (busy) return;
+        busy = importing = true; error = message = layoutMessage = progress = "";
+        layoutsReady = false;
+        awaitingLayouts = false;
+        try
+        {
+            var install = ResolveInstallDirectory();
+            installationFound = File.Exists(Path.Combine(install, "Bin", "UI.zip"));
+            if (!installationFound)
+                throw new InvalidOperationException(Text.T("No LMU artwork found in this folder. Select the LMU installation folder, or skip and install LMU first.", "此目录中未找到 LMU 素材。请选择正确的 LMU 安装目录，或先跳过并安装 LMU。"));
+            var settings = await Settings.LoadAsync(lifetime.Token);
+            if (settings.InstallDirectory != install)
+                await Settings.SaveAsync(settings with { InstallDirectory = install }, lifetime.Token);
+            installDirectory = install;
+            var reporter = new Progress<string>(p => { if (!disposed) _ = InvokeAsync(() => { progress = p; StateHasChanged(); }); });
+            // Zip decompression and SVG normalization must not block the desktop renderer.
+            var result = await Task.Run(() => Artwork.ImportAsync(install, reporter, lifetime.Token), lifetime.Token);
+            if (disposed) return;
+            hasImported = true;
+            awaitingLayouts = true;
+            message = Text.T("Track logos and car thumbnails ready: {0} imported, {1} unchanged.",
+                "赛道 Logo 和赛车缩略图已就绪：导入 {0} 项，{1} 项未变化。", result.Imported, result.Unchanged);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = importing = false; }
+        await TryFillLayoutsAsync();
+    }
+
+    private string ResolveInstallDirectory()
+    {
+        var install = string.IsNullOrWhiteSpace(installDirectory) ? Artwork.FindInstallDirectory() : installDirectory.Trim();
+        if (string.IsNullOrWhiteSpace(install))
+            throw new InvalidOperationException(Text.T("LMU was not found. Enter its installation folder above, then try again.", "未找到 LMU。请在上方填写安装目录后重试。"));
+        return Path.GetFullPath(install);
+    }
+
+    private async Task SaveInstallAsync()
+    {
+        if (busy) return;
+        busy = true; error = "";
+        try
+        {
+            var install = ResolveInstallDirectory();
+            if (Launcher.ResolveExecutablePath(install) is null)
+                throw new InvalidOperationException(Text.T("Select the folder containing Le Mans Ultimate.exe.", "请选择包含 Le Mans Ultimate.exe 的目录。"));
+            var settings = await Settings.LoadAsync(lifetime.Token);
+            await Settings.SaveAsync(settings with { InstallDirectory = install }, lifetime.Token);
+            installDirectory = install;
+            message = Text.T("LMU installation folder saved.", "LMU 安装目录已保存。");
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+        await TryFillLayoutsAsync();
+    }
+
+    private async Task LaunchAsync()
+    {
+        if (busy) return;
+        busy = true; error = ""; awaitingLayouts = true;
+        try
+        {
+            running = Launcher.IsRunning;
+            if (!running && !Connection.State.Connected)
+            {
+                var install = ResolveInstallDirectory();
+                if (Launcher.ResolveExecutablePath(install) is null)
+                    throw new InvalidOperationException(Text.T("LMU executable not found. Check the installation folder above.", "找不到 LMU 可执行文件，请检查上方的安装目录。"));
+                await Launcher.LaunchAsync(install, Preferences.LmuVr, lifetime.Token);
+                running = Launcher.IsRunning;
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+        await TryFillLayoutsAsync();
+    }
+
+    private async Task FillLayoutsAsync()
+    {
+        if (busy || disposed || !Connection.CanUseCatalog) return;
+        busy = true; awaitingLayouts = false; error = layoutMessage = progress = "";
+        layoutsReady = false;
+        var tracks = Connection.State.Tracks.Where(t => t.Owned && !t.SceneDesc.Contains("SHOWROOM", StringComparison.OrdinalIgnoreCase)).DistinctBy(t => t.Id).ToArray();
+        var ready = 0; var failed = 0;
+        try
+        {
+            foreach (var track in tracks)
+            {
+                lifetime.Token.ThrowIfCancellationRequested();
+                if (!Connection.CanUseCatalog)
+                {
+                    failed += tracks.Length - ready - failed;
+                    awaitingLayouts = true;
+                    break;
+                }
+                progress = Text.T("Layout {0}/{1}: {2}", "布局 {0}/{1}：{2}", ready + failed + 1, tracks.Length, track.Name);
+                StateHasChanged();
+                var result = await Artwork.GetLayoutAsync(track.Id, true, lifetime.Token,
+                    string.IsNullOrWhiteSpace(track.SceneDesc) ? track.Name : track.SceneDesc);
+                if (result.DataUri is not null) ready++; else { failed++; error = result.Error ?? error; }
+            }
+            layoutsReady = tracks.Length > 0 && failed == 0;
+            layoutMessage = tracks.Length == 0
+                ? Text.T("No owned tracks found. Refresh the LMU connection and try again.", "未找到已拥有的赛道，请检查 LMU 连接后重试。")
+                : Text.T("{0} layouts ready; {1} pending. Existing layouts were reused.", "{0} 个布局图已就绪，{1} 个待补全。已有布局图已直接复用。", ready, failed);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; }
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        Connection.Changed -= ConnectionChanged;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

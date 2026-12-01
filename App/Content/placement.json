@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "contentVersion": "placement-monza-gt3-2026-11-09-v1",
+  "rulesVersion": "placement-gt3-v1",
+  "season": "wec2025",
+  "trackAssetId": "6c01c2bba8c97798950b12756de021f34bcf7ba9",
+  "carAssetId": "77_25_PROT3E1A7C40",
+  "carClass": "LMGT3",
+  "gridClasses": ["GT3"],
+  "gridMode": "SeasonPreset",
+  "wearMultiplier": 1,
+  "ai": {
+    "initial": 95,
+    "minimum": 75,
+    "maximum": 100
+  },
+  "layout": {
+    "layoutKey": "monza-gp",
+    "turnCount": 11,
+    "source": "Reviewed installed LMU layout",
+    "rulesVersion": "lmu-layout-v1"
+  },
+  "trackInstall": {
+    "trackAssetId": "6c01c2bba8c97798950b12756de021f34bcf7ba9",
+    "sceneDesc": "MONZAWEC",
+    "relativeTrackData": "Monza_2023/1.31/layoutMonza.mas"
+  },
+  "sessions": [
+    {
+      "kind": "Qualifying",
+      "minutes": 15,
+      "startTime": "Afternoon",
+      "temperature": 22,
+      "sky": "Clear",
+      "water": "Dry"
+    }
+  ]
+}

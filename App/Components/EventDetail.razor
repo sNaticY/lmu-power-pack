@@ -1,0 +1,87 @@
+@using LMUPowerPack.Domain
+@using LMUPowerPack.App.Ui
+
+<section class="event-detail">
+    <div class="detail-overline"><span>@(IsPreview ? Text.T("SIMULATED UI PREVIEW", "模拟界面预览") : Text.T("EVENT DETAILS", "赛事详情"))</span><span>@(View.IsOverall ? Text.T("SERIES OVERALL", "系列赛总览") : View.Stage is not null ? Text.T("ROUND {0}", "第 {0} 轮", RoundNumber) : Text.T("SINGLE RACE", "单场比赛"))</span></div>
+    <h2>@View.Title</h2>
+    @if (View.Stage is not null) { <p class="round-parent">@Node.Event.Title · @Text.T("Round {0} / {1}", "第 {0} / {1} 轮", RoundNumber, Node.Event.Stages.Count)</p> }
+    <div class="detail-status"><span class="status-pill @(IsDraft ? "unconfirmed" : View.Appearance.CssClass)">@(IsDraft ? Text.T("Ownership unconfirmed", "拥有情况未确认") : View.Appearance.Label)</span><span class="state-pill">@(IsDraft ? Text.T("DRAFT · NOT ENTERED", "草稿 · 未报名") : ParticipationLabel(View.Participation))</span><span class="state-pill">@(IsDraft ? Text.T("DRAFT · NO RESULT", "草稿 · 无成绩") : ResultLabel(View.Result))</span></div>
+    <div class="detail-venue"><span class="venue-mark" aria-hidden="true"></span><div><small>@Text.T("VENUE / SAMPLE CONTENT", "赛道 / 示例内容")</small><b>@View.Venue</b><span>@Text.T("Illustrative configuration · not game verified", "示例配置 · 未经游戏核验")</span></div></div>
+    <div class="detail-facts"><div><small>@Text.T("FORMAT", "赛制")</small><b>@View.Format</b></div><div><small>@(View.IsOverall ? Text.T("ROUNDS", "轮次") : Text.T("DURATION", "时长"))</small><b>@(View.IsOverall ? Text.T("{0} configured", "已配置 {0} 轮", Node.Event.Stages.Count) : View.RaceInfo is { } race ? Text.T("{0} min", "{0} 分钟", race.DurationMinutes) : Text.T("Not configured", "未配置"))</b></div><div><small>@Text.T("GOALS", "目标")</small><b>@(IsDraft ? Text.T("Not recorded", "未记录") : $"{View.ClaimedGoals} / {View.Goals.Count}")</b></div></div>
+    @if (View.Stage is { } round)
+    {
+        <div class="notice-panel round-order"><div><b>@(round.IsSettled ? Text.T("Settled · cannot replay", "已结算 · 无法重赛") : round.IsCurrent ? Text.T("Current round", "当前轮次") : Text.T("Round not started", "轮次未开始"))</b><p>@(round.IsSettled ? Text.T("This round's recorded result is locked.", "此轮已记录的成绩已锁定。") : Text.T("Rounds run in order within the championship. Entry conditions below belong to the series.", "锦标赛各轮按顺序进行。以下报名条件适用于整个系列赛。"))</p></div></div>
+    }
+    <div class="detail-section">
+        <div class="section-title">@(View.Stage is null ? Text.T("ENTRY CONDITIONS", "报名条件") : Text.T("SERIES ENTRY CONDITIONS", "系列赛报名条件")) <small>@Text.T("ALL REQUIRED", "全部必需")</small></div>
+        <div class="condition-list">
+            <div class="condition-row"><span class="condition-icon">01</span><div><b>@Text.T("Safety · grade {0}+", "安全执照 · {0} 级以上", Node.Event.RequiredGrade)</b><small>@(IsDraft ? Text.T("Draft value: R · 2.50", "草稿值：R · 2.50") : Text.T("Current: {0}", "当前：{0}", Career.Grade))</small></div><span class="condition-value">@(Career.Grade >= Node.Event.RequiredGrade ? Text.T("MET", "已满足") : Text.T("REQUIRED", "未满足"))</span></div>
+            <div class="condition-row"><span class="condition-icon">02</span><div><b>@Text.T("{0} global stars", "累计 {0} 星", Node.Event.StarsRequired)</b><small>@(IsDraft ? Text.T("Current draft claims: 0", "草稿当前获得：0") : Text.T("Current: {0} claimed", "当前已获得：{0}", GlobalStars))</small></div><span class="condition-value">@(GlobalStars >= Node.Event.StarsRequired ? Text.T("MET", "已满足") : Text.T("REQUIRED", "未满足"))</span></div>
+            @if (IsDraft && Node.LockReasons.Contains(LockReason.Unconfirmed))
+            {
+                <div class="condition-row"><span class="condition-icon">!</span><div><b>@Text.T("Content ownership", "内容拥有情况")</b><small>@Text.T("Ownership has not been checked against the game.", "尚未与游戏核验拥有情况。")</small></div><span class="condition-value">@LockLabel(LockReason.Unconfirmed)</span></div>
+            }
+            @if (Node.Event.Prerequisites.Count > 0)
+            {
+                <div class="condition-row prerequisite-row"><span class="condition-icon">03</span><div><b>@Text.T("Any one prerequisite event with at least 1 claimed star", "任一前置赛事至少获得 1 星")</b><small>@foreach (var id in Node.Event.Prerequisites) { var prerequisite = Catalog.TryGet(id); if (prerequisite is not null) { <span class="prereq-name">@prerequisite.Title</span> } }</small></div><span class="condition-value">@(PrerequisiteMet ? Text.T("MET", "已满足") : Text.T("REQUIRED", "未满足"))</span></div>
+            }
+        </div>
+    </div>
+    <div class="detail-section">
+        <div class="section-title">@Text.T("CONTENT OWNERSHIP", "内容拥有情况") <small>@Text.T("REQUIRED TO ENTER", "报名所需")</small></div>
+        <div class="ownership-grid">
+            @OwnershipRow("DLC", Node.Event.Ownership.Dlc, Career.Owned.Dlc)
+            @OwnershipRow(Text.T("CAR", "赛车"), Node.Event.Ownership.Cars, Career.Owned.Cars)
+            @OwnershipRow(Text.T("TRACK", "赛道"), Node.Event.Ownership.Tracks, Career.Owned.Tracks)
+            @OwnershipRow(Text.T("SEASON", "赛季"), Node.Event.Ownership.Seasons, Career.Owned.Seasons)
+            @OwnershipRow(Text.T("LICENSE", "授权"), Node.Event.Ownership.ContentLicenses, Career.Owned.ContentLicenses)
+        </div>
+    </div>
+    <div class="detail-section targets-section">
+        <div class="section-title">@(View.IsOverall ? Text.T("OVERALL GOALS", "总目标") : View.Stage is not null ? Text.T("ROUND GOALS", "轮次目标") : Text.T("GOALS", "目标")) <small>@(IsDraft ? Text.T("NO CLAIMS IN DRAFT", "草稿中无已获目标") : Text.T("{0} / {1} CLAIMED", "已获得 {0} / {1}", View.ClaimedGoals, View.Goals.Count))</small></div>
+        @foreach (var goal in View.Goals) { <GoalRow Goal="goal" Career="Career" IsDraft="IsDraft" /> }
+        @if (View.Goals.Count == 0) { <p class="detail-footnote">@(View.IsOverall ? Text.T("No goals configured for this series overall.", "此系列赛总览未配置目标。") : Text.T("No goals configured for this race.", "此比赛未配置目标。"))</p> }
+        @if (View.IsOverall) { <p class="detail-footnote">@Text.T("Overall targets only. Inspect a round square for its own race goals. Point targets are authored sample rules; no points or achievements are automatically awarded.", "这里只显示总目标。查看轮次方块可了解该轮比赛目标。积分目标是示例规则，不会自动颁发积分或成就。")</p> }
+        <p class="detail-footnote">@(IsDraft ? Text.T("Goal claims and results are not recorded in an offline draft.", "离线草稿不记录目标领取和成绩。") : Text.T("Stars are claimed per goal and remain separate from participation and results.", "星数按目标领取，与参赛和成绩分别记录。"))</p>
+    </div>
+    <div class="detail-disclaimer"><span>!</span><p>@Text.T("This is illustrative fixture content, not verified game content. No event entry or game action is available.", "这是示例数据，并非已核验的游戏内容。无法报名赛事或执行游戏操作。")</p></div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public MapNode Node { get; set; } = default!;
+    [Parameter, EditorRequired] public CareerState Career { get; set; } = default!;
+    [Parameter, EditorRequired] public ContentCatalog Catalog { get; set; } = default!;
+    [Parameter] public int GlobalStars { get; set; }
+    [Parameter] public bool IsDraft { get; set; }
+    [Parameter] public bool IsPreview { get; set; }
+    [Parameter] public StageId? StageId { get; set; }
+    private EventInspection View = default!;
+    private int RoundNumber => View.Stage is null ? 0 : Node.Event.Stages.ToList().FindIndex(stage => stage.Id == View.Stage.Stage.Id) + 1;
+    protected override void OnParametersSet() => View = EventInspection.Create(Node, Catalog, Career, StageId);
+    private bool PrerequisiteMet => Node.Event.Prerequisites.Any(id => Catalog.Goals(Catalog.TryGet(id)!).Any(Career.ClaimedGoals.Contains));
+    private string LockLabel(LockReason reason) => reason switch { LockReason.Unconfirmed => Text.T("UNCONFIRMED", "未确认"), _ => Text.T("UNKNOWN", "未知") };
+    private string ParticipationLabel(ParticipationState state) => state switch
+    {
+        ParticipationState.NotEntered => Text.T("NOT ENTERED", "未报名"), ParticipationState.Entered => Text.T("ENTERED · NOT STARTED", "已报名 · 未开始"),
+        ParticipationState.InProgress => Text.T("IN PROGRESS", "进行中"), ParticipationState.Participated => Text.T("PARTICIPATED", "已参赛"), _ => Text.T("UNKNOWN", "未知")
+    };
+    private string ResultLabel(ResultState state) => state switch
+    {
+        ResultState.None => Text.T("NO RESULT", "无成绩"), ResultState.PendingVerification => Text.T("PENDING VERIFICATION", "待核验"),
+        ResultState.PendingAdjudication => Text.T("PENDING REVIEW", "待审核"), ResultState.Finished => Text.T("FINISHED", "已完赛"),
+        ResultState.Dnf => "DNF", ResultState.EditionCompleted => Text.T("EDITION COMPLETE", "赛事已完成"),
+        ResultState.EditionAbandoned => Text.T("EDITION ABANDONED", "赛事已放弃"), _ => Text.T("UNKNOWN", "未知")
+    };
+
+    private RenderFragment OwnershipRow(string label, IReadOnlySet<string> required, IReadOnlySet<string> owned) => builder =>
+    {
+        var seq = 0;
+        builder.OpenElement(seq++, "div"); builder.AddAttribute(seq++, "class", "ownership-row");
+        builder.OpenElement(seq++, "small"); builder.AddContent(seq++, label); builder.CloseElement();
+        builder.OpenElement(seq++, "span"); builder.AddContent(seq++, required.Count == 0 ? Text.T("None configured", "未配置") : string.Join(", ", required)); builder.CloseElement();
+        builder.OpenElement(seq++, "b"); builder.AddAttribute(seq++, "class", IsDraft ? "unconfirmed" : required.All(owned.Contains) ? "owned" : "missing"); builder.AddContent(seq++, IsDraft ? Text.T("UNCONFIRMED", "未确认") : required.Count == 0 ? "—" : required.All(owned.Contains) ? Text.T("OWNED", "已拥有") : Text.T("MISSING", "缺失")); builder.CloseElement();
+        builder.CloseElement();
+    };
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

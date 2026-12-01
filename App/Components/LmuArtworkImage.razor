@@ -1,0 +1,74 @@
+@implements IDisposable
+@using LMUPowerPack.Artwork
+@using LMUPowerPack.Lmu
+@using LMUPowerPack.App.Ui
+@inject LmuArtworkService Artwork
+@inject LmuConnectionGate Connection
+
+@if (source is not null)
+{
+    <img class="@CssClass" src="@source" alt="@Alt" loading="lazy" />
+    @if (CompactTint)
+    {
+        <span class="node-layout-compact" style="@($"--compact-image: url('{source}')")" aria-hidden="true"></span>
+    }
+}
+else if (Kind == "layout")
+{
+    <small class="artwork-pending" title="@error">@Text.T("Layout pending · start LMU to cache it", "布局待补全 · 启动 LMU 后生成缓存")</small>
+}
+
+@code {
+    [Parameter] public string Kind { get; set; } = "logo";
+    [Parameter] public LmuAsset? Car { get; set; }
+    [Parameter] public string? TrackId { get; set; }
+    [Parameter] public string? TrackName { get; set; }
+    [Parameter] public string CssClass { get; set; } = "";
+    [Parameter] public string Alt { get; set; } = "";
+    [Parameter] public bool CompactTint { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage Language { get; set; }
+    private string? source;
+    private string? error;
+    private string? loadedTrack;
+    private int revision;
+    private bool disposed;
+
+    protected override void OnInitialized()
+    {
+        Artwork.Changed += OnChanged;
+        Connection.Changed += OnChanged;
+    }
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var current = ++revision;
+        var track = Connection.State.Tracks.FirstOrDefault(t => t.Id == TrackId);
+        if (Kind == "layout")
+        {
+            if (loadedTrack != TrackId) { loadedTrack = TrackId; source = null; error = null; }
+            var result = await Artwork.GetLayoutAsync(TrackId ?? "", Connection.CanUseCatalog,
+                sceneDesc: string.IsNullOrWhiteSpace(track?.SceneDesc) ? TrackName ?? TrackId : track.SceneDesc,
+                forMap: CompactTint);
+            if (disposed || current != revision) return;
+            source = result.DataUri;
+            error = result.Error;
+        }
+        else source = Kind == "car" ? Artwork.CarImage(Car)
+            : Kind == "card" ? Artwork.TrackCard(track, TrackName) : Artwork.TrackLogo(track, TrackName);
+    }
+
+    private void OnChanged(object? sender, EventArgs e)
+    {
+        if (!disposed) _ = InvokeAsync(async () => { await LoadAsync(); if (!disposed) StateHasChanged(); });
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        revision++;
+        Artwork.Changed -= OnChanged;
+        Connection.Changed -= OnChanged;
+    }
+}

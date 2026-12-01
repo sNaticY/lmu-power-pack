@@ -1,0 +1,36 @@
+@using LMUPowerPack.Domain
+@using LMUPowerPack.App.Ui
+
+<button class="event-node @View.Appearance.CssClass @(IsSelected ? "selected" : "")"
+        data-route-anchor="@(View.Stage is null ? "true" : null)" data-hover-anchor="@View.Key"
+        data-stage-id="@View.Stage?.Stage.Id.Value"
+        @onclick="OnSelect" @onmouseenter="OnInspect" @onmouseleave="OnDismiss"
+        @onfocus="OnInspect" @onblur="OnDismiss" aria-pressed="@(IsSelected ? "true" : "false")"
+        aria-describedby="@(IsHovered ? "map-hover-card" : null)"
+        aria-label="@($"{View.Title}: {View.Appearance.Label}; {(IsSelected ? "selected; " : "")}{View.ClaimedStars(Career)} of {View.TotalStars} sample stars")">
+    <span class="node-top">
+        <span class="node-kind"><span class="node-status-icon" aria-hidden="true">
+            @if (View.Appearance.CssClass == "is-rules-locked")
+            {
+                <svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2M8 10v1"/></svg>
+            }
+            else { @View.Appearance.Icon }
+        </span>@(View.IsOverall ? "SERIES" : View.Stage is not null ? "ROUND" : "EVENT")</span>
+        <span class="node-index">@Index</span>
+    </span>
+    <strong>@View.Title</strong>
+    <span class="node-stars">✦ @View.ClaimedStars(Career) <small>/ @View.TotalStars</small></span>
+</button>
+
+@code {
+    [Parameter, EditorRequired] public EventInspection View { get; set; } = default!;
+    [Parameter, EditorRequired] public CareerState Career { get; set; } = default!;
+    [Parameter] public string Index { get; set; } = "";
+    [Parameter] public bool IsSelected { get; set; }
+    [Parameter] public bool IsHovered { get; set; }
+    [Parameter] public EventCallback OnSelect { get; set; }
+    [Parameter] public EventCallback OnInspect { get; set; }
+    [Parameter] public EventCallback OnDismiss { get; set; }
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

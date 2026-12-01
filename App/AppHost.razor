@@ -1,0 +1,22 @@
+@using LMUPowerPack.App.Components
+@using LMUPowerPack.App.Diagnostics
+
+<BrowserErrorInterop />
+<ReportingErrorBoundary @ref="boundary">
+    <ChildContent><App /></ChildContent>
+    <ErrorContent>
+        <main class="ui-error-state" role="alert">
+            <h1>@Text.T("PowerPack encountered a display error", "PowerPack 界面遇到错误")</h1>
+            <p>@Text.T("Details were recorded in the local app log. Close and reopen PowerPack when you are ready.", "详细信息已记录在应用本地日志中。请在方便时关闭并重新打开 PowerPack。")</p>
+            @if (boundary?.ReportId is { } id)
+            {
+                <p>@Text.T("Queued report: {0}. Delivery is not confirmed.", "排队报告：{0}，尚未确认送达。", id)</p>
+            }
+            <ErrorReportingSettingsPanel />
+        </main>
+    </ErrorContent>
+</ReportingErrorBoundary>
+
+@code {
+    private ReportingErrorBoundary? boundary;
+}

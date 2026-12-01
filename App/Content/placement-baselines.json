@@ -1,0 +1,21 @@
+[
+  {
+    "version": "monza-gt3-shared-measured-2026-11-04-v1",
+    "season": "wec2025",
+    "trackAssetId": "6c01c2bba8c97798950b12756de021f34bcf7ba9",
+    "layout": "monza-gp",
+    "carAssetId": "*",
+    "conditions": "qualifying-15m-clear-dry-natural-14:00-solo-wear1-v2",
+    "fixedAi": 95,
+    "contentVersion": "placement-monza-gt3-2026-11-09-v1",
+    "samplingEvidence": "User-reported Monza AI reference laps supplied 2026-11-04: 75=2:06.559, 80=2:02.154, 85=1:58.369, 90=1:55.123, 95=1:52.863, 100=1:51.045. User authorised shared application to all selectable GT3 cars, piecewise linear interpolation, AI 75–100 and 15-minute ideal-weather solo player placement. Original XML/sampling session metadata not supplied; 95 is only a technical setup value for the solo session, not a sampling condition.",
+    "laps": [
+      { "ai": 75, "seconds": 126.559 },
+      { "ai": 80, "seconds": 122.154 },
+      { "ai": 85, "seconds": 118.369 },
+      { "ai": 90, "seconds": 115.123 },
+      { "ai": 95, "seconds": 112.863 },
+      { "ai": 100, "seconds": 111.045 }
+    ]
+  }
+]

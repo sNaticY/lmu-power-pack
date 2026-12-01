@@ -1,0 +1,218 @@
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Settlement.Career
+@using LMUPowerPack.App.Ui.Career
+@inject OfficialCareerCoordinator Careers
+@inject PlacementSessionService Placement
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<section class="career-modal career-entry-panel" aria-labelledby="entry-title">
+    <header class="placement-header">
+        <div class="eyebrow">@Text.T("CAREER SETUP", "生涯设置") <span>/ @(CreateNew ? "01" : "02")</span></div>
+        @if (!CreateNew)
+        {
+            <span class="placement-state @(Entry?.IsRated == true ? "is-rated" : "")">@(Entry?.IsRated == true ? Text.T("CONFIRMED", "已确认") : Text.T("NOT YET RATED", "待定级"))</span>
+        }
+    </header>
+    <h2 id="entry-title">@(CreateNew ? Text.T("Create your career", "创建生涯") : Entry is null ? Text.T("Complete your profile", "完善档案") : Text.T("Driver placement", "车手定级"))</h2>
+    @if (!CreateNew)
+    {
+        <p class="placement-profile" title="@Career?.DisplayName">@Career?.DisplayName</p>
+    }
+
+    @if (CreateNew || Entry is null)
+    {
+        <label for="formal-name">@Text.T("Driver name", "车手名称")</label>
+        <input id="formal-name" maxlength="64" @bind="name" @bind:event="oninput" disabled="@Busy" placeholder="@Text.T("Enter your name", "输入你的名称")" />
+        <small class="field-hint">@Text.T("1–64 characters · permanent after confirmation", "1–64 个字符 · 确认后不可更改")</small>
+    }
+    @if (CreateNew)
+    {
+        <div class="placement-new-facts"><span>@Text.T("STARTING LICENSE", "初始赛照") <b>R 2.50</b></span><span>@Text.T("CAREER STARS", "生涯星数") <b>0</b></span></div>
+        <button class="primary-button placement-primary" disabled="@Busy" @onclick="CreateAsync">@Text.T("Create career", "创建生涯") <span aria-hidden="true">→</span></button>
+    }
+    else if (Entry?.IsRated == true)
+    {
+        <div class="placement-confirmed">
+            <span>@Text.T("INITIAL AI", "初始 AI")</span><strong>@Entry.InitialAi<small>%</small></strong>
+            <p>@UiMessageText.AiSourceLabel(Entry.AiSource, Text.Language) · @Text.T("Adjust difficulty by up to ±5 in Settings", "可在设置中微调难度，最多 ±5")</p>
+        </div>
+        @if (Entry.BaselineVersion is not null)
+        {
+            <details class="placement-session-details"><summary>@Text.T("Placement details", "定级详情")</summary><p>@Text.T("Fastest valid lap", "最快有效圈") · @Entry.PlacementLapSeconds?.ToString("0.000") s<br />@Entry.BaselineVersion</p></details>
+        }
+    }
+    else
+    {
+        @if (Entry is not null)
+        {
+            <div class="placement-session-card">
+                <div class="placement-venue"><span class="placement-country">ITA</span><div><small>@Text.T("PLACEMENT SESSION", "定级赛")</small><h3>MONZA GP</h3></div><span class="placement-session-number" aria-hidden="true">01</span></div>
+                <div class="placement-facts"><span><b>15</b> @Text.T("MIN", "分钟")</span><span>@Text.T("SOLO QUALIFYING", "单人排位")</span><span>@Text.T("CLEAR / DRY", "晴朗 / 干地")</span></div>
+            </div>
+            <div class="placement-session-meta">
+                <span>@Text.T("One valid lap is all you need.", "完成至少一个有效计时圈。")</span>
+                <div class="placement-help" @onmouseenter="OpenHint" @onmouseleave="CloseHint" @onkeydown="HandleHintKey">
+                    <button type="button" class="placement-help-trigger" aria-label="@Text.T("About placement", "定级规则")" aria-describedby="placement-rules" aria-expanded="@hintOpen" @onclick="OpenHint" @onfocus="OpenHint" @onblur="CloseHint"><span aria-hidden="true">i</span> @Text.T("How it works", "定级说明")</button>
+                    <div id="placement-rules" class="placement-hint" role="tooltip" hidden="@(!hintOpen)">
+                        <b>@Text.T("A pace check, not a race.", "测定速度，不是正式比赛。")</b>
+                        <p>@Text.T("Use your selected GT3. Start at 14:00 in clear, dry conditions with no opponents, then click Drive in LMU.", "使用所选 GT3，14:00 晴朗干地，无 AI 对手。加载后在 LMU 中自行点击驾驶。")</p>
+                        <p>@Text.T("Your fastest valid lap sets AI 75–100 against a shared, interpolated GT3 reference. No safety rating, stars or formal results are awarded.", "最快有效圈与全 GT3 共用的插值基准匹配，得到 75–100 的初始 AI；不计安全分、星数或正式成绩。")</p>
+                        <p>@Text.T("Your confirmed AI becomes the baseline. Adjust difficulty by up to ±5 in Settings, within 75–100.", "确认后的 AI 作为基础值，可在设置中上下微调最多 5 点，总范围 75–100。")</p>
+                    </div>
+                </div>
+            </div>
+
+            @if (NoValidLap)
+            {
+                <button @ref="noticeTrigger" type="button" class="placement-result-warning" @onclick="ShowNotice"><span class="placement-warning-dot" aria-hidden="true">!</span><span>@Text.T("No valid lap recorded", "未取得有效成绩")</span><small>@Text.T("Review", "查看") <span aria-hidden="true">↗</span></small></button>
+            }
+            else if (HasCurrentPlacement && Placement.IsBusy)
+            {
+                <p class="placement-live-status" role="status"><span class="pulse"></span>@Text.T("Session in progress · drive in LMU", "定级进行中 · 请在 LMU 中驾驶")</p>
+            }
+            else if (HasCurrentPlacement && Placement.Current is not null)
+            {
+                <details class="placement-session-details is-attention"><summary>@Text.T("Placement needs attention", "定级尚未完成 · 查看原因")</summary><p>@Placement.Message</p><button class="text-button" disabled="@Busy" @onclick="RetryReadAsync">@Text.T("Check for results again", "重新检查成绩")</button></details>
+            }
+
+            <button class="primary-button placement-primary" disabled="@(!CanStartPlacement)" @onclick="StartPlacementAsync">@(Placement.IsBusy ? Text.T("Placement in progress", "定级进行中") : NoValidLap ? Text.T("Retry qualifying", "重新定级") : Text.T("Start qualifying", "开始定级")) <span aria-hidden="true">→</span></button>
+            @if (!CarReady)
+            {
+                <p class="placement-prerequisite">@Text.T("Connect LMU and select an owned GT3 to continue.", "请连接 LMU 并选择已拥有的 GT3。")</p>
+            }
+            else if (Career?.ActiveAttemptId is not null)
+            {
+                <p class="placement-prerequisite">@Text.T("Finish or close your current weekend first.", "请先完成或关闭当前赛事周末。")</p>
+            }
+            @if (Placement.IsBusy)
+            {
+                <button class="text-button placement-stop" @onclick="CancelAsync">@Text.T("Stop monitoring", "停止监听")</button>
+            }
+        }
+
+        <details class="placement-manual" open="@(manualOpen || Entry is null)">
+            <summary @onclick="ToggleManual" @onclick:preventDefault="true"><span>@(Entry is null ? Text.T("Confirm initial AI", "确认初始 AI") : Text.T("Set AI manually instead", "改为手动设置 AI"))</span><span class="placement-chevron" aria-hidden="true">⌄</span></summary>
+            <div class="placement-manual-body">
+                <div class="placement-ai-row"><label for="initial-ai">@Text.T("Initial AI", "初始 AI")<small>75–100</small></label><input id="initial-ai" type="number" min="75" max="100" @bind="ai" @bind:after="ResetConfirmation" disabled="@Busy" /></div>
+                <label class="placement-confirm-check"><input type="checkbox" @bind="confirmed" disabled="@Busy" /> <span>@Text.T("Use this as my baseline AI. I can adjust difficulty by up to ±5 in Settings, within 75–100.", "确认以此作为基础 AI，之后可在设置中微调最多 ±5，总范围 75–100。")</span></label>
+                <button class="placement-secondary" disabled="@(Busy || !confirmed || ai is < 75 or > 100)" @onclick="ManualAsync">@Text.T("Confirm initial AI", "确认初始 AI") <span aria-hidden="true">→</span></button>
+            </div>
+        </details>
+    }
+    @if (!string.IsNullOrEmpty(error)) { <p class="form-error" role="alert">@error</p> }
+    @if (Career is not null)
+    {
+        <footer class="placement-footer"><button class="text-button" disabled="@Busy" @onclick="() => OnMap.InvokeAsync()"><span aria-hidden="true">←</span> @Text.T("Career map", "生涯地图")</button><span>POWERPACK / CAREER</span></footer>
+    }
+</section>
+
+@if (showNoValidNotice && NoValidLap)
+{
+    <div class="modal-scrim placement-notice-scrim" @onclick="DismissNotice">
+        <section @ref="noticeDialog" class="placement-notice" role="alertdialog" aria-modal="true" aria-labelledby="placement-notice-title" aria-describedby="placement-notice-description" tabindex="-1" @onclick:stopPropagation="true" @onkeydown="HandleNoticeKey">
+            <button class="modal-close" type="button" aria-label="@Text.T("Close notice", "关闭提示")" @onclick="DismissNotice">×</button>
+            <span class="placement-notice-mark" aria-hidden="true">!</span>
+            <div class="eyebrow">@Text.T("PLACEMENT INCOMPLETE", "定级未完成")</div>
+            <h2 id="placement-notice-title">@Text.T("No valid lap recorded", "未取得有效成绩")</h2>
+            <p id="placement-notice-description">@Text.T("Your career is still unrated. Complete at least one valid timed lap, or choose your initial AI manually.", "你的生涯仍待定级。请完成至少一个有效计时圈，或手动选择初始 AI。")</p>
+            <div class="placement-notice-actions"><button class="primary-button placement-primary" disabled="@(!CanStartPlacement)" @onclick="RetryFromNoticeAsync">@Text.T("Retry qualifying", "重新定级") <span aria-hidden="true">→</span></button><button class="placement-secondary" disabled="@Busy" @onclick="ChooseManualFromNotice">@Text.T("Set AI manually", "手动设置 AI")</button></div>
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter] public CareerSummary? Career { get; set; }
+    [Parameter] public bool CreateNew { get; set; }
+    [Parameter] public bool CarReady { get; set; }
+    [Parameter] public string CarAssetId { get; set; } = "";
+    [Parameter] public bool ExternalBusy { get; set; }
+    [Parameter] public EventCallback<CareerId> OnCreated { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public EventCallback OnStartPlacement { get; set; }
+    [Parameter] public EventCallback OnMap { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; }
+    private LMUPowerPack.Persistence.CareerEntry? Entry => Career?.Entry;
+    private string name = "", error = "";
+    private int ai = 80, seenNoticeVersion;
+    private bool busy, confirmed, disposed, manualOpen, hintOpen, showNoValidNotice, focusNotice, focusReturn, focusManual;
+    private ElementReference noticeDialog, noticeTrigger;
+    private IJSObjectReference? dialogModule;
+    private Guid request = Guid.NewGuid();
+    private bool Busy => busy || ExternalBusy || Placement.IsBusy;
+    private bool HasCurrentPlacement => Career is not null && Placement.CareerId == Career.CareerId;
+    private bool NoValidLap => HasCurrentPlacement && Placement.HasNoValidLap && Entry?.IsRated == false;
+    private bool CanStartPlacement => !Busy && CarReady && Career?.ActiveAttemptId is null;
+    protected override void OnInitialized() => Placement.Changed += PlacementChanged;
+    protected override void OnParametersSet() => UpdateNotice();
+    private void UpdateNotice()
+    {
+        if (!NoValidLap) { showNoValidNotice = false; return; }
+        if (seenNoticeVersion == Placement.NoValidLapNoticeVersion) return;
+        seenNoticeVersion = Placement.NoValidLapNoticeVersion;
+        ShowNotice();
+    }
+    private void PlacementChanged(object? sender, EventArgs e)
+    {
+        if (disposed) return;
+        _ = InvokeAsync(() => { if (!disposed) { UpdateNotice(); StateHasChanged(); } });
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusNotice && showNoValidNotice && NoValidLap)
+        {
+            focusNotice = false;
+            dialogModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./dialog.js");
+            await dialogModule.InvokeVoidAsync("focusModal", noticeDialog);
+        }
+        if (focusReturn) { focusReturn = false; if (NoValidLap) await noticeTrigger.FocusAsync(); }
+        if (focusManual)
+        {
+            focusManual = false;
+            dialogModule ??= await JS.InvokeAsync<IJSObjectReference>("import", "./dialog.js");
+            await dialogModule.InvokeVoidAsync("focusById", "initial-ai");
+        }
+    }
+    private void OpenHint() => hintOpen = true;
+    private void CloseHint() => hintOpen = false;
+    private void HandleHintKey(KeyboardEventArgs e) { if (e.Key == "Escape") hintOpen = false; }
+    private void ToggleManual() => manualOpen = !manualOpen;
+    private void ResetConfirmation() => confirmed = false;
+    private void ShowNotice() { showNoValidNotice = true; focusNotice = true; hintOpen = false; }
+    private void DismissNotice() { showNoValidNotice = false; focusReturn = true; }
+    private void HandleNoticeKey(KeyboardEventArgs e) { if (e.Key == "Escape") DismissNotice(); }
+    private void ChooseManualFromNotice() { showNoValidNotice = false; manualOpen = true; focusManual = true; }
+    private async Task RetryFromNoticeAsync() { showNoValidNotice = false; await StartPlacementAsync(); }
+    private async Task ActAsync(Func<Task> action)
+    {
+        if (Busy) return;
+        busy = true; error = "";
+        try { await action(); }
+        catch (Exception ex) { error = ex.Message; }
+        finally { busy = false; UpdateNotice(); }
+    }
+    private Task CreateAsync() => ActAsync(async () =>
+    {
+        var result = await Careers.CreateCareerAsync(request, name);
+        if (!result.IsSuccess) { error = result.Reason; return; }
+        await OnCreated.InvokeAsync(result.CareerId!.Value);
+    });
+    private Task ManualAsync() => ActAsync(async () =>
+    {
+        await Careers.ConfirmManualAiAsync(Career!.CareerId, Entry?.Name ?? name, ai);
+        await OnChanged.InvokeAsync();
+    });
+    private Task StartPlacementAsync() => ActAsync(async () =>
+    {
+        await OnStartPlacement.InvokeAsync();
+        await OnChanged.InvokeAsync();
+    });
+    private Task RetryReadAsync() => ActAsync(async () => { await Placement.ReadResultAsync(); await OnChanged.InvokeAsync(); });
+    private Task CancelAsync() => Placement.CancelAsync();
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        Placement.Changed -= PlacementChanged;
+        if (dialogModule is not null) await dialogModule.DisposeAsync();
+    }
+}

@@ -1,0 +1,128 @@
+@implements IDisposable
+@using LMUPowerPack.App.Updates
+@inject ReleaseUpdateService Updates
+@inject LMUPowerPack.Telemetry.TelemetryCaptureService Telemetry
+
+@{
+    var view = Updates.View;
+}
+@if (Reminder)
+{
+    @if (!SuppressReminder && Telemetry.Status.RecordingId is null && view is { ShowReminder: true, Release: { } latest })
+    {
+        <section class="update-notice career-inline-note" aria-label="@Text.T("PowerPack update", "PowerPack 更新")">
+            <strong role="status">@Text.T("PowerPack {0} is available", "PowerPack {0} 已发布", latest.Tag)</strong>
+            <button type="button" class="text-button" @onclick="() => Open(latest)">@Text.T("Open downloads", "打开下载页")</button>
+            <button type="button" class="text-button" @onclick="() => Updates.Snooze(latest)">@Text.T("Remind me tomorrow", "明天提醒")</button>
+            <button type="button" class="text-button" @onclick="() => Updates.Skip(latest)">@Text.T("Skip this version", "跳过此版本")</button>
+            @if (openFailed) { <span role="alert">@Text.T("The browser could not be opened.", "无法打开浏览器。")</span> }
+        </section>
+    }
+}
+else
+{
+    <section class="update-settings" aria-label="@Text.T("App updates", "应用更新")">
+        <div class="settings-section-title"><h3>@Text.T("APP UPDATES", "应用更新")</h3></div>
+        <p>@Text.T("Installed version {0}", "当前版本 {0}", Updates.Version)<br /><small class="update-build">@Updates.BuildId</small></p>
+        <label class="diagnostics-toggle-row" for="update-automatic">
+            <span class="diagnostics-toggle-label">
+                <b>@Text.T("Check for updates automatically", "自动检查更新")</b>
+                <small>@Text.T("Checks GitHub Releases at most once a day while PowerPack is open.", "PowerPack 打开时每天最多访问 GitHub Releases 一次。")</small>
+            </span>
+            <span class="diagnostics-toggle">
+                <input id="update-automatic" type="checkbox" role="switch" @bind:get="view.Automatic" @bind:set="SetAutomaticAsync" disabled="@(!Updates.NetworkAllowed)" />
+                <span class="diagnostics-toggle-track" aria-hidden="true"></span>
+            </span>
+        </label>
+        <div class="settings-language update-channel">
+            <label for="update-channel">@Text.T("Update channel", "更新通道")</label>
+            <select id="update-channel" value="@(view.Previews ? "preview" : "stable")" @onchange="SetChannel" disabled="@(!Updates.NetworkAllowed || view.Status == UpdateCheckStatus.Checking)">
+                <option value="stable">@Text.T("Stable", "稳定版")</option>
+                <option value="preview">@Text.T("Include previews", "含测试版")</option>
+            </select>
+        </div>
+        <button class="text-button" type="button" @onclick="() => Updates.CheckAsync(manual: true, lifetime.Token)"
+                disabled="@(!Updates.NetworkAllowed || view.Status == UpdateCheckStatus.Checking)">@Text.T("Check for updates", "检查更新")</button>
+        <p class="update-status" role="status">@(Updates.NetworkAllowed ? StatusText(view.Status) : Text.T("Update checks are disabled in this offline test window.", "此离线测试窗口已禁用更新检查。"))</p>
+        @if (view.Release is { } release)
+        {
+            <div class="update-release">
+                <strong>@release.Tag · @release.Published.ToLocalTime().ToString("yyyy-MM-dd")</strong>
+                <button type="button" class="text-button" @onclick="() => Open(release)">@Text.T("Open downloads", "打开下载页")</button>
+                @if (!string.IsNullOrEmpty(release.Notes))
+                {
+                    <details>
+                        <summary>@Text.T("Release notes", "更新说明")</summary>
+                        <p class="update-notes">@release.Notes</p>
+                    </details>
+                }
+            </div>
+        }
+        @if (openFailed) { <p role="alert">@Text.T("The browser could not be opened.", "无法打开浏览器。")</p> }
+    </section>
+}
+
+@code {
+    [Parameter] public bool Reminder { get; set; }
+    [Parameter] public bool SuppressReminder { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private UiLanguage Language { get; set; }
+    private readonly CancellationTokenSource lifetime = new();
+    private bool openFailed;
+    private bool recording;
+
+    protected override void OnInitialized()
+    {
+        Updates.Changed += Refresh;
+        if (Reminder)
+        {
+            recording = Telemetry.Status.RecordingId is not null;
+            Telemetry.Changed += RecordingChanged;
+        }
+    }
+
+    private Task SetAutomaticAsync(bool automatic)
+    {
+        Updates.SetAutomatic(automatic);
+        return automatic ? Updates.CheckAsync(manual: false, lifetime.Token) : Task.CompletedTask;
+    }
+
+    private void SetChannel(ChangeEventArgs args) => Updates.SetPreviews(args.Value?.ToString() == "preview");
+
+    private string StatusText(UpdateCheckStatus status) => status switch
+    {
+        UpdateCheckStatus.Checking => Text.T("Checking GitHub…", "正在检查 GitHub…"),
+        UpdateCheckStatus.Current => Text.T("You have the latest version on this channel.", "当前已是此通道的最新版本。"),
+        UpdateCheckStatus.Available => Text.T("A newer version is available.", "发现新版本。"),
+        UpdateCheckStatus.NoPublishedRelease => Text.T("There is no accessible public release on this channel.", "此通道暂无可访问的公开版本。"),
+        UpdateCheckStatus.Unavailable => Text.T("Updates could not be checked. Try again when GitHub is reachable.", "暂时无法检查更新。GitHub 可访问后请重试。"),
+        UpdateCheckStatus.RateLimited => Text.T("GitHub has limited update checks. Try again later.", "GitHub 已限制检查频率，请稍后重试。"),
+        _ => ""
+    };
+
+    private void Open(AvailableRelease release)
+    {
+        try { Updates.OpenDownload(release); openFailed = false; }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            openFailed = true;
+        }
+    }
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    private void RecordingChanged(object? sender, EventArgs args)
+    {
+        var active = Telemetry.Status.RecordingId is not null;
+        if (active == recording) return;
+        recording = active;
+        Refresh();
+    }
+
+    public void Dispose()
+    {
+        Updates.Changed -= Refresh;
+        if (Reminder) Telemetry.Changed -= RecordingChanged;
+        lifetime.Cancel();
+        lifetime.Dispose();
+    }
+}

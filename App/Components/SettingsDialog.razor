@@ -1,0 +1,145 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@using LMUPowerPack.Domain
+@inject LMUPowerPack.Settlement.Career.OfficialCareerCoordinator Careers
+@inject LMUPowerPack.App.Ui.Career.CareerProfileDeletionService Deletion
+
+<div class="modal-scrim" inert="@showSupport" @onclick="() => OnClose.InvokeAsync()">
+    <section class="career-modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1" @ref="dialog" @onclick:stopPropagation="true" @onkeydown="HandleKeyDown">
+        <button class="modal-close" type="button" aria-label="@Text.T("Close settings", "关闭设置")" @onclick="() => OnClose.InvokeAsync()">×</button>
+        <div class="eyebrow">POWERPACK <span>/</span> @Text.T("PREFERENCES", "偏好设置")</div>
+        <h2 id="settings-title">@Text.T("SETTINGS", "设置")</h2>
+        <p class="modal-intro">@Text.T("Your career profiles and app preferences. Each profile saves its own race progress; creating another never replaces an existing career.", "管理生涯档案和应用偏好。每个档案独立保存比赛进度；创建新档案不会替换现有生涯。")</p>
+
+        <div class="settings-section-title"><span>01</span><h3>@Text.T("CAREER PROFILES", "生涯档案")</h3><small>@Text.T("SAVED RACE PROGRESS", "已保存的比赛进度")</small></div>
+        <div class="settings-profiles formal-career-profiles">
+            @foreach (var career in FormalCareers)
+            {
+                var currentFormal = career.CareerId == SelectedFormalCareerId;
+                <div class="settings-profile-row @(currentFormal ? "current" : "")">
+                    <button type="button" class="settings-profile" disabled="@(currentFormal || !CanChangeFormalCareer)" @onclick="() => OnSelectFormalCareer.InvokeAsync(career.CareerId)">
+                        <span class="settings-profile-name"><b>@career.DisplayName</b>
+                            <small>@(career.Entry?.IsRated == true ? Text.T("Initial AI {0}", "初始 AI 定级 {0}", career.Entry.InitialAi?.ToString() ?? "—") : Text.T("Initial AI not set", "初始 AI 定级未设置"))</small>
+                        </span>
+                        <span class="profile-selected">@(currentFormal ? Text.T("✓ CURRENT", "✓ 当前") : Text.T("SELECT →", "选择 →"))</span>
+                    </button>
+                    @if (!currentFormal && FormalCareers.Count > 1)
+                    {
+                        <button type="button" class="settings-profile-delete" aria-label="@Text.T("Delete {0}", "删除 {0}", career.DisplayName)" disabled="@(!CanChangeFormalCareer || deleting || career.ActiveAttemptId is not null)" @onclick="() => PreviewDeleteAsync(career.CareerId)">@Text.T("Delete", "删除")</button>
+                    }
+                </div>
+            }
+            @if (FormalCareers.Count == 0) { <p class="settings-empty">@Text.T("No profile yet. A new profile starts at R 2.50 with 0 stars.", "尚无档案。新档案从 R 2.50 和 0 星开始。")</p> }
+        </div>
+        @if (deleteTarget is { } target)
+        {
+            <section class="career-inline-warning settings-delete-warning" role="alertdialog" aria-label="@Text.T("Confirm career deletion", "确认删除生涯")">
+                <h3>@Text.T("Delete {0} permanently?", "永久删除 {0}？", target.Summary.DisplayName)</h3>
+                <p>@Text.T("Lose {0} event result records, {1} settled safety records, {2} receipts and {3} review records, plus all stars, bindings and unshared local evidence.", "将删除 {0} 条赛事成绩、{1} 条已结算安全记录、{2} 条结算凭据和 {3} 条审核记录，以及所有星数、绑定和未共享的本地证据。", target.Results.Length, target.Ledger.Length, target.Receipts.Length, target.Reviews.Length)</p>
+                <p>@Text.T("Unsettled / closed session records to lose:", "将删除的未结算 / 已关闭节次记录：")</p>
+                <ul>
+                    @foreach (var review in target.Reviews) { <li>@review.SessionId.Value · @review.Kind · @Text.T("review", "审核") @review.ReviewId · @review.Status</li> }
+                    @foreach (var attempt in target.ClosedAttempts)
+                    {
+                        @foreach (var session in attempt.Sessions)
+                        {
+                            <li>@(session.SessionId?.Value ?? Text.T("unbound session", "未绑定节次")) · @session.Kind · @(target.Receipts.Any(r => r.SessionId == session.SessionId) ? Text.T("Settled history", "已结算历史") : Text.T("Closed · not settled", "已关闭 · 未结算"))</li>
+                        }
+                    }
+                </ul>
+                <p>@Text.T("This cannot be undone. LMU game files and other careers are not deleted.", "此操作无法撤销。LMU 游戏文件和其他生涯不会被删除。")</p>
+                <div class="settings-delete-actions">
+                    <button type="button" class="settings-delete-confirm" disabled="@deleting" @onclick="ConfirmDeleteAsync">@Text.T("Permanently delete", "永久删除")</button>
+                    <button type="button" class="text-button" disabled="@deleting" @onclick="() => deleteTarget = null">@Text.T("Cancel", "取消")</button>
+                </div>
+            </section>
+        }
+        @if (!string.IsNullOrEmpty(deleteMessage)) { <p role="status">@deleteMessage</p> }
+        <button class="settings-create formal-career-create" type="button" disabled="@(!CanChangeFormalCareer)" @onclick="() => OnCreateFormalCareer.InvokeAsync()">＋ @(FormalCreateRetry ? Text.T("Retry profile creation", "重试创建档案") : Text.T("Create a profile", "创建档案")) <span>→</span></button>
+        @if (!string.IsNullOrWhiteSpace(FormalCareerMessage)) { <p class="career-action-message" role="status">@FormalCareerMessage</p> }
+
+        <AiDifficultySettingsPanel Career="@FormalCareers.FirstOrDefault(c => c.CareerId == SelectedFormalCareerId)" CanChange="@CanChangeFormalCareer" OnChanged="OnAiChanged" />
+
+        <div class="settings-section-title"><span>03</span><h3>@Text.T("LANGUAGE", "语言")</h3><small>@Text.T("APP INTERFACE", "应用界面")</small></div>
+        <div class="settings-language"><label for="settings-language">@Text.T("Display language", "显示语言")<small>@Text.T("Changes apply immediately.", "更改立即生效。")</small></label><select id="settings-language" value="@Text.Language" @onchange="ChangeLanguage"><option value="English">English</option><option value="Chinese">简体中文</option></select></div>
+        @if (!string.IsNullOrEmpty(Text.LoadError)) { <p class="career-action-message" role="alert">@Text.LoadError</p> }
+        @if (!string.IsNullOrEmpty(Text.SaveError)) { <p class="career-action-message" role="alert">@Text.SaveError</p> }
+        <HudSettingsPanel />
+        <ArtworkSettingsPanel />
+        <UpdatePanel />
+        <ErrorReportingSettingsPanel @ref="reportingPanel" OnOpenSupport="() => showSupport = true" />
+    </section>
+</div>
+
+@if (showSupport)
+{
+    <SupportDialog OnClose="CloseSupport" />
+}
+
+@code {
+    #nullable enable
+    [Parameter] public IReadOnlyList<LMUPowerPack.Settlement.Career.CareerSummary> FormalCareers { get; set; } = Array.Empty<LMUPowerPack.Settlement.Career.CareerSummary>();
+    [Parameter] public CareerId? SelectedFormalCareerId { get; set; }
+    [Parameter] public bool CanChangeFormalCareer { get; set; }
+    [Parameter] public string FormalCareerMessage { get; set; } = "";
+    [Parameter] public bool FormalCreateRetry { get; set; }
+    [Parameter] public EventCallback OnDeleted { get; set; }
+    [Parameter] public EventCallback OnAiChanged { get; set; }
+    [Parameter] public EventCallback<CareerId> OnSelectFormalCareer { get; set; }
+    [Parameter] public EventCallback OnCreateFormalCareer { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    private ElementReference dialog;
+    private IJSObjectReference? module;
+    private ErrorReportingSettingsPanel? reportingPanel;
+    private bool showSupport, restoreSupportFocus;
+    private LMUPowerPack.Settlement.Career.CareerDetail? deleteTarget;
+    private bool deleting;
+    private string deleteMessage = "";
+    private void ChangeLanguage(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<LMUPowerPack.Ui.UiLanguage>(e.Value?.ToString(), out var language)) Text.SetLanguage(language);
+    }
+    private async Task PreviewDeleteAsync(CareerId id)
+    {
+        try { deleteTarget = (await Careers.LoadAsync(id)).Selected; deleteMessage = ""; }
+        catch (Exception ex) { deleteMessage = ex.Message; }
+    }
+    private async Task ConfirmDeleteAsync()
+    {
+        if (deleteTarget is null || SelectedFormalCareerId is not { } selected || deleting) return;
+        deleting = true;
+        try
+        {
+            deleteMessage = await Deletion.DeleteAsync(deleteTarget.Summary.CareerId, selected, deleteTarget.Summary.Revision);
+            deleteTarget = null;
+            await OnDeleted.InvokeAsync();
+        }
+        catch (Exception ex) { deleteMessage = ex.Message; }
+        finally { deleting = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./dialog.js");
+            await module.InvokeVoidAsync("focusModal", dialog);
+        }
+        if (restoreSupportFocus && reportingPanel is not null)
+        {
+            restoreSupportFocus = false;
+            await reportingPanel.FocusSupportButtonAsync();
+        }
+    }
+
+    private void CloseSupport() { showSupport = false; restoreSupportFocus = true; }
+
+    private Task HandleKeyDown(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null) await module.DisposeAsync();
+    }
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

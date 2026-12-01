@@ -1,0 +1,18 @@
+name: Bug report / 问题反馈
+description: Report a problem with LMU Power Pack / 反馈 LMU Power Pack 问题
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write a title and message. If you included diagnostics in the app, you can attach the reviewed diagnostics.zip here. Remove private information before posting publicly.
+
+        填写标题和正文即可。如果在应用中选择了包含诊断信息，可在此附上检查后的 diagnostics.zip。公开前请移除私人信息。
+
+        Private contact / 私下联系：snatic.liu@gmail.com
+  - type: textarea
+    id: message
+    attributes:
+      label: Message / 正文
+      description: Describe the problem or suggestion. You can paste the text from feedback.md. / 描述遇到的问题或建议，可粘贴 feedback.md 中的正文。
+    validations:
+      required: true

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "04fd71f11c14ce8a44251ad9e128a6b61490f30c",
+    "name": "4 Hours of Portimao",
+    "shortName": "Algarve International Circuit 1.23",
+    "sceneDesc": "PORTIMAOELMS",
+    "owned": true,
+    "type": "Road Course",
+    "length": "4.653"
+  },
+  {
+    "id": "eb19a944ce5da6b97da74b6819ead07ea0e285e1",
+    "name": "6 Hours of Portimao",
+    "shortName": "Algarve International Circuit 1.23",
+    "sceneDesc": "PORTIMAOWEC",
+    "owned": true,
+    "type": "Road Course",
+    "length": "4.653"
+  },
+  {
+    "id": "9ba9f88073a6770f399aee7ac9ed4281e8b9e166",
+    "name": "6 Hours of Monza",
+    "shortName": "Autodromo Nazionale Monza 1.29",
+    "sceneDesc": "MONZAWEC",
+    "owned": true,
+    "type": "Road Course",
+    "length": "5.793"
+  },
+  {
+    "id": "7f6db5144429516d3df8d1a7159417ad030822fb",
+    "name": "4 Hours of Imola",
+    "shortName": "Autodromo Enzo e Dino Ferrari 1.27",
+    "sceneDesc": "IMOLAELMS",
+    "owned": false,
+    "type": "Road Course",
+    "length": "4.909"
+  },
+  {
+    "id": "fe6639bbf9617593fb6961d15673e9f226d0c182",
+    "name": "6 Hours of Imola",
+    "shortName": "Autodromo Enzo e Dino Ferrari 1.27",
+    "sceneDesc": "IMOLAWEC",
+    "owned": false,
+    "type": "Road Course",
+    "length": "4.909"
+  }
+]

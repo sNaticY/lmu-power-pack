@@ -1,0 +1,28 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="modal-scrim support-scrim" @onclick="() => OnClose.InvokeAsync()">
+    <section class="career-modal support-modal" role="dialog" aria-modal="true" aria-labelledby="support-title" tabindex="-1" @ref="dialog" @onclick:stopPropagation="true" @onkeydown="HandleKeyDown">
+        <button class="modal-close" type="button" aria-label="@Text.T("Close feedback", "关闭反馈")" @onclick="() => OnClose.InvokeAsync()">×</button>
+        <div class="eyebrow">POWERPACK <span>/</span> @Text.T("SUPPORT", "问题报告")</div>
+        <h2 id="support-title">@Text.T("Feedback", "反馈")</h2>
+        <SupportSettingsPanel />
+    </section>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private UiLanguage Language { get; set; }
+    private ElementReference dialog;
+    private IJSObjectReference? module;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./dialog.js");
+        await module.InvokeVoidAsync("focusModal", dialog);
+    }
+
+    private Task HandleKeyDown(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+    public async ValueTask DisposeAsync() { if (module is not null) await module.DisposeAsync(); }
+}

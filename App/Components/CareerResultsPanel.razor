@@ -1,0 +1,220 @@
+@using System.Collections.Immutable
+@using LMUPowerPack.App.Ui.Career
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Lmu
+@using LMUPowerPack.Settlement.Career
+@using LMUPowerPack.Persistence
+
+<div class="session-results-layout">
+    <section class="session-results-list" aria-labelledby="results-heading">
+        <div class="results-list-heading">
+            <div><div class="eyebrow">@Text.T("YOUR RACING HISTORY", "你的比赛历史")</div><h1 id="results-heading">@Text.T("Results", "成绩")</h1></div>
+            <div class="results-filters" role="group" aria-label="@Text.T("Filter sessions", "筛选节次")">
+                @foreach (var item in Filters)
+                {
+                    <button type="button" class="@(filter == item ? "selected" : "")" aria-pressed="@(filter == item)" @onclick="() => filter = item">@SessionLabel(item)</button>
+                }
+            </div>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(ResultsStorageError))
+        {
+            <p class="history-warning" role="alert">@UiMessageText.Translate(ResultsStorageError, Text.Language)</p>
+        }
+        <div class="result-table-heading" aria-hidden="true"><span>@Text.T("EVENT · SESSION", "赛事 · 节次")</span><span>@Text.T("STATUS", "状态")</span><span>@Text.T("RESULT", "成绩")</span><span>@Text.T("STARS", "星数")</span><span>@Text.T("SAFETY", "安全评分")</span></div>
+        <div class="result-history-rows" role="group" aria-label="@Text.T("Session history", "节次历史")">
+            @foreach (var row in Filtered)
+            {
+                <button type="button" @key="row.Key" class="session-result-row @(Selected?.Key == row.Key ? "selected" : "")" aria-pressed="@(Selected?.Key == row.Key)" @onclick="() => selectedKey = row.Key">
+                    <span class="result-event"><b>@row.Title</b><small>@SessionLabel(row.SessionLabel) · @row.At.ToString("yyyy-MM-dd · HH:mm")</small></span>
+                    <span class="result-status @(row.Settled ? "settled" : row.CurrentAttempt ? "pending" : "")">@(row.Settled ? "✓ " : "")@CareerDisplayText.ResultStatusLabel(row.Status, Text.Language)</span>
+                    <b class="result-position">@row.PositionLabel</b>
+                    <span class="result-stars">@(row.Kind != SessionKind.Race ? "—" : row.Settled ? $"✦ {row.AwardedStars}" : "—")</span>
+                    <span class="result-safety @SafetyClass(row)">@CareerDisplayText.ResultStatusLabel(row.Safety, Text.Language)</span>
+                </button>
+            }
+            @if (!Filtered.Any())
+            {
+                <div class="results-empty"><span>—</span><h2>@Text.T("No sessions yet", "暂无节次")</h2><p>@(filter == "All" ? Text.T("Sessions started through PowerPack will appear here.", "通过 PowerPack 开始的节次将显示在这里。") : Text.T("No PowerPack sessions match this filter.", "没有符合筛选条件的 PowerPack 节次。"))</p></div>
+            }
+        </div>
+        <footer class="results-list-footer"><span>@Text.T("{0} sessions · Started through PowerPack", "{0} 个节次 · 通过 PowerPack 开始", Rows.Length)</span><button class="text-button" type="button" disabled="@SettlementBusy" @onclick="OnRefresh">@Text.T("Refresh results ↻", "刷新成绩 ↻")</button></footer>
+    </section>
+
+    <aside class="session-result-detail" aria-label="@Text.T("Selected session details", "所选节次详情")">
+        @if (Selected is { } selected)
+        {
+            <div class="eyebrow @(selected.CurrentAttempt ? "pending" : "")">@(selected.Settled ? Text.T("SETTLED RESULT", "已结算成绩") : selected.CurrentAttempt ? Text.T("CURRENT WEEKEND", "当前赛事周末") : Text.T("SESSION HISTORY", "历史节次"))</div>
+            <h2>@selected.Title <span>· @SessionLabel(selected.SessionLabel)</span></h2>
+            <p class="result-detail-date">@selected.At.ToString("yyyy-MM-dd · HH:mm")</p>
+            <div class="result-finish"><strong>@selected.PositionLabel</strong><span>@(selected.SavedProgress is null ? Text.T("CLASS POSITION", "组别名次") : Text.T("SAVED CLASS POSITION", "存档组别名次"))<b>@CareerDisplayText.ResultStatusLabel(selected.Status, Text.Language)</b></span></div>
+            <dl class="result-detail-facts">
+                @if (selected.SavedProgress?.RemainingTime is { } remaining) { <div><dt>@Text.T("Time remaining", "剩余时间")</dt><dd>@CareerDisplayText.SaveClock(remaining)</dd></div> }
+                @if (selected.SavedProgress?.OverallPosition is { } position) { <div><dt>@Text.T("Overall position", "总名次")</dt><dd>@($"P{position}")</dd></div> }
+                @if (!string.IsNullOrWhiteSpace(selected.Car)) { <div><dt>@Text.T("Car", "赛车")</dt><dd>@selected.Car</dd></div> }
+                @if (selected.Laps is { } laps) { <div><dt>@Text.T("Laps completed", "完成圈数")</dt><dd>@laps</dd></div> }
+                @if (selected.BestLap is { } lap) { <div><dt>@Text.T("Best lap", "最佳圈速")</dt><dd>@lap.ToString(@"m\:ss\.fff")</dd></div> }
+                <div><dt>@Text.T("Safety rating change", "安全评分变化")</dt><dd class="@SafetyClass(selected)">@CareerDisplayText.ResultStatusLabel(selected.Safety, Text.Language)</dd></div>
+                @if (selected.SafetyRating is { } selectedRating)
+                {
+                    <div><dt>@Text.T("Safety before → after", "安全评分变化前 → 后")</dt><dd>@selectedRating.BeforeLabel → @selectedRating.AfterLabel</dd></div>
+                }
+            </dl>
+
+            <section class="result-goal-details" aria-label="@Text.T("Stars earned", "获得的星数")">
+                <div class="section-title">@Text.T("STARS EARNED ", "获得的星数 ")<small>@(selected.Settled && selected.Kind == SessionKind.Race ? $"+{selected.AwardedStars}" : "—")</small></div>
+                @if (!string.IsNullOrEmpty(selected.StarsExplanation)) { <p>@CareerDisplayText.StarsExplanation(selected, Text.Language)</p> }
+                @if (!selected.Goals.IsDefaultOrEmpty)
+                {
+                    @foreach (var goal in selected.Goals)
+                    {
+                        <div class="result-goal @(goal.Achieved ? "achieved" : "")"><span class="goal-star">@(goal.Achieved ? "✦" : "☆")</span><div><b>@CareerDisplayText.GoalTitle(goal.Title, Text.Language)</b><small>@GoalLabel(goal)</small></div></div>
+                    }
+                }
+                else
+                {
+                    <p>@(selected.ClosedWithoutSettlement ? Text.T("These results were preserved without further settlement. Any previously awarded points are unchanged.", "这些成绩已保留，不再结算。此前获得的积分不变。") : selected.Kind == SessionKind.Practice ? Text.T("Practice does not award stars or change your safety rating.", "练习不颁发星数，也不改变安全评分。") : selected.Kind == SessionKind.Qualifying ? Text.T("Qualifying counts toward safety rating, not stars.", "排位赛计入安全评分，不颁发星数。") : selected.CurrentAttempt ? Text.T("Star goals are checked when this weekend is settled.", "赛事周末结算时核验星级目标。") : Text.T("No career stars awarded for this session.", "此节次未颁发生涯星数。"))</p>
+                }
+            </section>
+
+
+            @if (selected.SavedProgress is not null && (!selected.CurrentAttempt || !Projection.CanSettle))
+            {
+                <p class="career-replay-note">@Text.T("Continue this saved weekend from the Career Map.", "可从生涯地图继续这场已保存的比赛。")</p>
+            }
+        }
+        else if (!ManagingCurrentAttempt)
+        {
+            <div class="results-detail-empty"><span>↖</span><h2>@Text.T("Your next session starts here.", "下一场比赛从这里开始。")</h2><p>@Text.T("Select a result to see its finish and stars.", "选择一项成绩以查看完赛情况和星数。")</p></div>
+        }
+        @if (ManagingCurrentAttempt && Projection.Detail is { Binding: { } binding, Execution: { } settlementExecution })
+        {
+            <div class="result-settlement-action">
+                @if (Projection.CanSettle || settlementExecution.RunStatus == "Failed")
+                {
+                    <button class="primary-button" type="button" disabled="@SettlementBusy" @onclick="() => OnSettle.InvokeAsync(binding.AttemptId)">@(settlementExecution.RunStatus == "Failed" ? Text.T("Find and settle results", "查找并结算成绩") : Text.T("Settle results", "结算成绩"))</button>
+                    <p>@(SettlementBusy ? Text.T("Checking this weekend's results…", "正在检查本赛事周末的成绩…")
+                        : Text.T("Use this if automatic settlement did not finish or you could not click I'm done.", "如果自动结算未完成，或当时无法点击「我已跑完」，可在这里手动结算。"))</p>
+                }
+                else if (settlementExecution.NativeSessionId is > 0
+                    && settlementExecution.RunStatus is "AwaitingResult" or "Interrupted" or "EvidenceCaptured" or "PendingReview")
+                {
+                    <button class="primary-button" type="button" disabled="@SettlementBusy" @onclick="OnCheckResults">@Text.T("Check results", "检查成绩")</button>
+                    <p>@Text.T("Finished in LMU? Check for this weekend's results, then click Settle results when they are ready.", "已在 LMU 跑完？先检查本赛事周末的成绩，成绩就绪后再点击「结算成绩」。")</p>
+                }
+                else
+                {
+                    <p>@UiMessageText.Translate(Projection.SettlementBlockedReason, Text.Language)</p>
+                }
+                @if (CanRetryLifecycle) { <button class="text-button" type="button" disabled="@SettlementBusy" @onclick="OnRetryLifecycle">@Text.T("Retry result verification", "重试成绩核验")</button> }
+                @if (!string.IsNullOrWhiteSpace(ActionMessage) && !SettlementBusy) { <p role="status">@UiMessageText.Translate(ActionMessage, Text.Language)</p> }
+            </div>
+        }
+        @if (ManagingCurrentAttempt)
+        {
+            <section class="result-settlement-action" aria-label="@Text.T("Previous weekend options", "上一次赛事周末选项")">
+                <h3>@Text.T("Not racing this weekend anymore?", "不再参加本次赛事周末？")</h3>
+                <p>@Text.T("Keep the recorded results and release this attempt without awarding anything more. Points already settled stay unchanged.", "保留已记录的成绩并关闭本次尝试，不再颁发其他奖励。已结算积分保持不变。")</p>
+                <button class="text-button" type="button" disabled="@ClosingAttempt" @onclick="OnCloseAttempt">@Text.T("Keep results and close attempt", "保留成绩并关闭尝试")</button>
+            </section>
+        }
+        @if (ManagingCurrentAttempt && Projection.Detail?.Execution is { } execution && execution.NativeSessionId is not > 0)
+        {
+            <section class="result-settlement-action" aria-label="@Text.T("Native weekend identity recovery", "原生赛事周末身份恢复")">
+                <h3>@Text.T("Weekend identity recovery", "恢复赛事周末身份")</h3>
+                <p>@Text.T("Restore a missing binding only from this attempt's original records. Unrelated saves are never adopted.", "仅从本次尝试的原始记录恢复缺失的绑定。不会采用无关存档。")</p>
+                <button class="text-button" type="button" disabled="@SettlementBusy" @onclick="OnPreviewNativeRecovery">@Text.T("Check recoverable binding", "检查可恢复的绑定")</button>
+                @if (NativeRecovery is { } recovery)
+                {
+                    <p role="status">@UiMessageText.Translate(recovery.Reason, Text.Language)</p>
+                    @if (recovery.Intent is { } intent)
+                    {
+                        <dl class="result-detail-facts">
+                            <div><dt>LMU uniqueSessionID</dt><dd>@intent.NativeSessionId</dd></div>
+                            <div><dt>@Text.T("Attempt", "尝试")</dt><dd>@intent.AttemptId.Value</dd></div>
+                            <div><dt>@Text.T("Source", "来源")</dt><dd>@recovery.Source</dd></div>
+                        </dl>
+                        <label><input type="checkbox" @bind="recoveryConfirmed" disabled="@SettlementBusy" /> @Text.T("I confirm recovery for this attempt. No results or rewards will change.", "我确认恢复本次尝试。成绩和奖励不会改变。")</label>
+                        <button class="primary-button" type="button" disabled="@(SettlementBusy || !recoveryConfirmed)" @onclick="() => OnRecoverNativeBinding.InvokeAsync(intent)">@Text.T("Confirm binding recovery", "确认恢复绑定")</button>
+                    }
+                }
+            </section>
+        }
+        @if (Workspace?.Selected is { Series: { } series, Binding: null } && Workspace.Selected.Summary.ActiveEventId is not null)
+        {
+            <div class="career-replay-note" role="status"><b>@Text.T("Next: round {0} of {1} · {2}", "接下来：第 {0} / {1} 轮 · {2}", series.RoundIndex, series.RoundCount, series.Venue)</b><p>@Text.T("{0} points recorded. Return to the Career Map, select the series and start the next round with your locked car when ready.", "已记录 {0} 分。准备好后返回生涯地图，选择系列赛并使用锁定赛车开始下一轮。", series.Points)</p><button class="text-button" type="button" @onclick="OnBack">@Text.T("Go to next round →", "前往下一轮 →")</button><button class="text-button" type="button" disabled="@(ClosingAttempt || SettlementBusy)" @onclick="OnCloseAttempt">@Text.T("Abandon series…", "放弃系列赛…")</button></div>
+        }
+        else if (Selected is { Settled: true, Kind: SessionKind.Race } && Workspace?.Selected?.Binding is null)
+        {
+            <p class="career-replay-note" role="status">@Text.T("Rewards and safety rating saved. Return to Career Map to review your weekend summary or choose another event.", "奖励和安全评分已保存。返回生涯地图查看赛事周末摘要或选择其他赛事。")</p>
+        }
+        <button class="text-button result-back-map" type="button" @onclick="OnBack">@Text.T("← Career Map / next weekend", "← 生涯地图 / 下一赛事周末")</button>
+    </aside>
+</div>
+
+@code {
+    private string SessionLabel(string label) => label switch
+    {
+        "All" => Text.T("All", "全部"), "Practice" => Text.T("Practice", "练习"),
+        "Qualifying" => Text.T("Qualifying", "排位赛"), "Race" => Text.T("Race", "正赛"), _ => label
+    };
+    [Parameter, EditorRequired] public CareerEventCardView Projection { get; set; } = default!;
+    [Parameter] public CareerWorkspace? Workspace { get; set; }
+    [Parameter] public LmuRun? Run { get; set; }
+    [Parameter] public LmuRun? Practice { get; set; }
+    [Parameter] public IReadOnlyList<LmuSessionHistoryEntry> History { get; set; } = [];
+    [Parameter] public IReadOnlyList<PracticeResultSummary> PracticeResults { get; set; } = [];
+    [Parameter] public CareerResumeState? Resume { get; set; }
+    [Parameter] public string ResultsStorageError { get; set; } = "";
+    [Parameter] public bool SettlementBusy { get; set; }
+    [Parameter] public bool CanRetryLifecycle { get; set; }
+    [Parameter] public string ActionMessage { get; set; } = "";
+    [Parameter] public EventCallback<AttemptId> OnSettle { get; set; }
+    [Parameter] public EventCallback OnCheckResults { get; set; }
+    [Parameter] public EventCallback OnRetryLifecycle { get; set; }
+    [Parameter] public EventCallback OnRefresh { get; set; }
+    [Parameter] public EventCallback OnBack { get; set; }
+    [Parameter] public NativeBindingRecoveryPreview? NativeRecovery { get; set; }
+    [Parameter] public EventCallback OnPreviewNativeRecovery { get; set; }
+    [Parameter] public EventCallback<NativeBindingRecoveryIntent> OnRecoverNativeBinding { get; set; }
+    [Parameter] public EventCallback OnCloseAttempt { get; set; }
+    [Parameter] public bool ClosingAttempt { get; set; }
+
+    private static readonly string[] Filters = ["All", "Practice", "Qualifying", "Race"];
+    private string filter = "All";
+    private string? selectedKey;
+    private bool recoveryConfirmed;
+    private string? recoveryToken;
+    private AttemptId? displayedAttempt;
+    private ImmutableArray<SessionResultRow> Rows = [];
+    private IEnumerable<SessionResultRow> Filtered => Rows.Where(r => filter == "All" || r.SessionLabel == filter);
+    private SessionResultRow? Selected => Filtered.FirstOrDefault(r => r.Key == selectedKey) ?? Filtered.FirstOrDefault();
+    private bool ManagingCurrentAttempt => Projection.Detail?.Binding is { } binding
+        && (Selected is { CurrentAttempt: true, Settled: false, AttemptId: { } attempt }
+            && binding.AttemptId == attempt
+            || !Rows.Any(row => row.CurrentAttempt && row.AttemptId == binding.AttemptId));
+    protected override void OnParametersSet()
+    {
+        var previous = Selected;
+        Rows = CareerResultsProjection.Build(
+            Workspace?.Selected is { Summary.SyntheticFixture: false } career ? career : null, History, Run, Practice, PracticeResults, Resume);
+        var attempt = Workspace?.Selected?.Binding?.AttemptId;
+        if (attempt is not null && attempt != displayedAttempt)
+        {
+            filter = "All";
+            selectedKey = Rows.FirstOrDefault(r => r.CurrentAttempt && r.AttemptId == attempt)?.Key;
+        }
+        else if (previous?.AttemptId is { } previousAttempt && !Rows.Any(r => r.Key == selectedKey))
+            selectedKey = Rows.FirstOrDefault(r => r.AttemptId == previousAttempt && r.Kind == previous.Kind)?.Key;
+        displayedAttempt = attempt;
+        var token = NativeRecovery?.Intent?.ConfirmationFingerprint;
+        if (token != recoveryToken) { recoveryToken = token; recoveryConfirmed = false; }
+    }
+    private string GoalLabel(ResultStarView goal) => goal.Awarded ? Text.T("+{0} star", "+{0} 星", goal.Stars)
+        : goal.Achieved ? Text.T("Achieved · already claimed", "已达成 · 已获得")
+        : goal.Status switch { ResultGoalStatus.NotMet => Text.T("Not achieved", "未达成"), ResultGoalStatus.Unknown => Text.T("Insufficient evidence", "证据不足"),
+            _ => Text.T("Outcome details unavailable", "结果详情不可用") };
+    private static string SafetyClass(SessionResultRow row) => row.SafetyChange is > 0 ? "safety-gain"
+        : row.SafetyChange is < 0 ? "safety-loss" : row.CurrentAttempt ? "pending" : "";
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

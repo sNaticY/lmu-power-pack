@@ -1,0 +1,72 @@
+[
+  {
+    "id": "654b82c70186b3a6f0c442c0ca3465cda3acacd9",
+    "cmpName": "Spa_2023",
+    "eventName": "6 Hours of Spa-Francorchamps",
+    "grandPrixName": "6 Hours of Spa-Francorchamps",
+    "properTrackName": "Circuit de Spa-Francorchamps",
+    "trackName": "Circuit de Spa-Francorchamps",
+    "sceneDesc": "SPAWEC",
+    "isOwned": true,
+    "dlcAppID": 0,
+    "type": "Road Course",
+    "trackLength": "7.004",
+    "defaultRaceLengthTime": 360
+  },
+  {
+    "id": "45157ae9c9d98ab8bba75af0090f1c28b1935b5b",
+    "cmpName": "LeMans_2023",
+    "eventName": "24 Heures du Mans",
+    "grandPrixName": "24 Heures du Mans",
+    "properTrackName": "Circuit de la Sarthe",
+    "trackName": "Circuit de la Sarthe",
+    "sceneDesc": "LEMANSWEC",
+    "isOwned": true,
+    "dlcAppID": 0,
+    "type": "Road Course",
+    "trackLength": "13.626",
+    "defaultRaceLengthTime": 360
+  },
+  {
+    "id": "9ba9f88073a6770f399aee7ac9ed4281e8b9e166",
+    "cmpName": "Monza_2023",
+    "eventName": "6 Hours of Monza",
+    "grandPrixName": "6 Hours of Monza",
+    "properTrackName": "Autodromo Nazionale Monza",
+    "trackName": "Autodromo Nazionale Monza",
+    "sceneDesc": "MONZAWEC",
+    "isOwned": true,
+    "dlcAppID": 0,
+    "type": "Road Course",
+    "trackLength": "5.793",
+    "defaultRaceLengthTime": 360
+  },
+  {
+    "id": "39353507085362c736910ba6cbd842a7022aa5e0",
+    "cmpName": "Sebring_2023",
+    "eventName": "1000 Miles of Sebring",
+    "grandPrixName": "1000 Miles of Sebring",
+    "properTrackName": "Sebring International Raceway",
+    "trackName": "Sebring International Raceway",
+    "sceneDesc": "SEBRINGWEC",
+    "isOwned": true,
+    "dlcAppID": 0,
+    "type": "Permanent Road Course",
+    "trackLength": "6.019",
+    "defaultRaceLengthTime": 360
+  },
+  {
+    "id": "3a199f193d042aa11fdde0cd0f467c64324af628",
+    "cmpName": "CotAWEC_2024",
+    "eventName": "COTA National Circuit",
+    "grandPrixName": "COTA National Circuit",
+    "properTrackName": "COTA National Circuit",
+    "trackName": "Circuit of the Americas",
+    "sceneDesc": "COTAWEC_NATIONAL",
+    "isOwned": false,
+    "dlcAppID": 3151390,
+    "type": "Road Course",
+    "trackLength": "3.702",
+    "defaultRaceLengthTime": 360
+  }
+]

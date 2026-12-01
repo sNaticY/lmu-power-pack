@@ -1,0 +1,203 @@
+@using System.Globalization
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Settlement.Content
+@using LMUPowerPack.App.Ui.Career
+
+<fieldset class="goal-editor">
+    <legend>@Heading</legend>
+    <p>@Text.T("Each new target is worth one star; its description is generated from its type and parameters. Apply these targets before saving JSON. Unapplied changes are not saved. Targets with formal records cannot be deleted or changed; keep them and add new targets or create a new event.", "每个新目标固定 1 星，描述由类型和参数自动生成。先应用本组目标，再保存 JSON；未应用的修改不会保存。已有正式记录的目标不能删除或改变含义；如需不同目标，请保留原目标并添加新目标，或新建比赛。")</p>
+    @foreach (var row in draft)
+    {
+        <div class="goal-editor-card" @key="row.Id">
+            <div class="goal-editor-card-heading"><span>✦ @(KeepsLegacyStars(row) ? Text.T("Original {0} stars", "原有 {0} 星", row.Original!.Stars) : Text.T("1 star", "1 星"))</span><button type="button" disabled="@Busy" @onclick="() => Remove(row)" aria-label="@Text.T("Delete target {0}", "删除目标 {0}", Preview(row))">@Text.T("Delete", "删除")</button></div>
+            <div class="goal-editor-preview" aria-live="polite">@Preview(row)</div>
+            <div class="goal-editor-fields">
+                <label class="goal-editor-kind">@Text.T("Target type", "目标类型")<select value="@row.Kind" @onchange="e => SetKind(row, e)">
+                    @foreach (var kind in Kinds) { <option value="@kind">@KindLabel(kind)</option> }
+                </select></label>
+                @switch (row.Kind)
+                {
+                    case GoalPredicateKind.ClassPositionAtMost:
+                    case GoalPredicateKind.ClassGridPositionAtMost:
+                        <label>@Text.T("GT3 top position", "GT3 前几名")<input type="number" min="1" max="99" step="1" @bind="row.Value" @bind:event="oninput" /></label>
+                        break;
+                    case GoalPredicateKind.ChampionshipPointsAtLeast:
+                        <label>@Text.T("Minimum points", "最低积分")<input type="number" min="1" max="999" step="1" @bind="row.Value" @bind:event="oninput" /></label>
+                        break;
+                    case GoalPredicateKind.ClassFastestSector:
+                        <label>@Text.T("Sector", "赛段")<select @bind="row.Value"><option value="1">@Text.T("Sector 1", "赛段 1")</option><option value="2">@Text.T("Sector 2", "赛段 2")</option><option value="3">@Text.T("Sector 3", "赛段 3")</option></select></label>
+                        break;
+                    case GoalPredicateKind.OvertakesAtLeast:
+                        <label>@Text.T("Minimum overtakes", "最少超车次数")<input type="number" min="1" step="1" @bind="row.Value" @bind:event="oninput" /></label>
+                        break;
+                    case GoalPredicateKind.PitStopsAtLeast:
+                    case GoalPredicateKind.RefuellingStopsAtLeast:
+                    case GoalPredicateKind.TyreChangesAtLeast:
+                    case GoalPredicateKind.WetTyreChangesAtLeast:
+                    case GoalPredicateKind.DryTyreChangesAtLeast:
+                        <label>@Text.T("Minimum count", "至少次数")<input type="number" min="1" max="99" step="1" @bind="row.Value" @bind:event="oninput" /></label>
+                        break;
+                    case GoalPredicateKind.FinishFuelFractionBelow:
+                    case GoalPredicateKind.FinishVirtualEnergyFractionBelow:
+                        <label>@Text.T("Finish below %", "完赛剩余低于 %")<input type="number" min="0" max="100" step="any" @bind="row.Value" @bind:event="oninput" /></label>
+                        break;
+                    case GoalPredicateKind.ContinuousFollowing:
+                        <label>@Text.T("Maximum gap / seconds", "最大间隔 / 秒")<input type="number" min="0" step="any" @bind="row.Value" @bind:event="oninput" /></label>
+                        <label>@Text.T("Minimum duration / seconds", "持续至少 / 秒")<input type="number" min="0" step="any" @bind="row.Duration" @bind:event="oninput" /></label>
+                        break;
+                }
+            </div>
+            <small class="goal-editor-id">ID · @row.Id</small>
+        </div>
+    }
+    @if (draft.Count == 0) { <p>@Text.T("No targets yet.", "尚无目标。")</p> }
+    <div class="editor-actions"><button type="button" disabled="@Busy" @onclick="Add">@Text.T("＋ Add target", "＋ 添加目标")</button><button type="button" disabled="@Busy" @onclick="Apply">@Text.T("Apply targets", "应用本组目标")</button><button type="button" disabled="@Busy" @onclick="Reset">@Text.T("Discard target changes", "放弃本组修改")</button></div>
+    @if (!string.IsNullOrEmpty(error)) { <p class="goal-editor-error" role="alert">@ErrorLabel(error)</p> }
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public CareerContentGoal[] Goals { get; set; } = [];
+    [Parameter] public string Heading { get; set; } = "星目标";
+    [Parameter] public bool Overall { get; set; }
+    [Parameter] public bool RequireOne { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<CareerContentGoal[]> OnApply { get; set; }
+    private readonly List<DraftGoal> draft = [];
+    private CareerContentGoal[]? observed;
+    private string error = "";
+    private IEnumerable<GoalPredicateKind> Kinds => Overall ? [GoalPredicateKind.ChampionshipPointsAtLeast]
+        : Enum.GetValues<GoalPredicateKind>().Where(k => k != GoalPredicateKind.ChampionshipPointsAtLeast);
+
+    protected override void OnParametersSet()
+    {
+        if (observed is null || !observed.SequenceEqual(Goals)) Reset();
+    }
+    private void Reset()
+    {
+        observed = Goals.ToArray();
+        draft.Clear();
+        draft.AddRange(Goals.Select(DraftGoal.From));
+        error = "";
+    }
+    private void Add() => draft.Add(DraftGoal.New(Overall));
+    private void Remove(DraftGoal row) => draft.Remove(row);
+    private void SetKind(DraftGoal row, ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<GoalPredicateKind>(e.Value?.ToString(), out var kind) || !Kinds.Contains(kind)) return;
+        row.Kind = kind;
+        // A new kind starts with its own defaults; parameters from the previous kind never carry over.
+        row.Value = kind switch { GoalPredicateKind.FinishFuelFractionBelow or GoalPredicateKind.FinishVirtualEnergyFractionBelow => "10", _ => "1" };
+        row.Duration = "1";
+    }
+    private async Task Apply()
+    {
+        error = "";
+        if (RequireOne && draft.Count == 0) { error = "请至少保留一个目标。"; return; }
+        var goals = new List<CareerContentGoal>();
+        foreach (var row in draft)
+        {
+            if (row.Unchanged && row.Original is { } original) { goals.Add(original); continue; }
+            if (!TryPredicate(row, out var predicate))
+            { error = "目标参数无效：名次 1–99，积分 1–999，赛段 1–3，超车次数为正整数，百分比大于 0 且不超过 100，时间须为有限正数。"; return; }
+            goals.Add(CareerGoalDescription.WithPredicate(row.Original, row.Id, predicate!));
+        }
+        await OnApply.InvokeAsync(goals.ToArray());
+    }
+    private string ErrorLabel(string value) => Text.Language == LMUPowerPack.Ui.UiLanguage.Chinese ? value : value switch
+    {
+        "请至少保留一个目标。" => "Keep at least one target.",
+        "目标参数无效：名次 1–99，积分 1–999，赛段 1–3，超车次数为正整数，百分比大于 0 且不超过 100，时间须为有限正数。" => "Invalid target parameters: position 1–99, points 1–999, sector 1–3, overtakes a positive integer, percentage above 0 and at most 100, and time a finite positive number.",
+        _ => value
+    };
+    private string Preview(DraftGoal row)
+    {
+        var predicate = row.Unchanged && row.Original is { } original ? original.Predicate : TryPredicate(row, out var p) ? p : null;
+        var fallback = row.Original?.Title ?? "";
+        if (predicate?.IsSupported != true) return row.Unchanged && !string.IsNullOrEmpty(fallback) ? fallback : Text.T("Enter valid parameters to preview the target", "请填写有效参数以预览目标");
+        return CareerDisplayText.GoalDescription(predicate, fallback, Text.Language);
+    }
+    private static bool KeepsLegacyStars(DraftGoal row) => row.Original is { Stars: not 1 } original
+        && (row.Unchanged || TryPredicate(row, out var predicate) && predicate == original.Predicate);
+    private static bool TryPredicate(DraftGoal row, out GoalPredicate? predicate)
+    {
+        var integer = int.TryParse(row.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var i) ? i : 0;
+        var number = double.TryParse(row.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : 0;
+        var duration = double.TryParse(row.Duration, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d) ? d : 0;
+        predicate = row.Kind switch
+        {
+            GoalPredicateKind.Finished => GoalPredicate.Finished(),
+            GoalPredicateKind.PitStopsAtLeast => GoalPredicate.PitStopsAtLeast(integer),
+            GoalPredicateKind.RefuellingStopsAtLeast => GoalPredicate.RefuellingStopsAtLeast(integer),
+            GoalPredicateKind.TyreChangesAtLeast => GoalPredicate.TyreChangesAtLeast(integer),
+            GoalPredicateKind.WetTyreChangesAtLeast => GoalPredicate.WetTyreChangesAtLeast(integer),
+            GoalPredicateKind.DryTyreChangesAtLeast => GoalPredicate.DryTyreChangesAtLeast(integer),
+            GoalPredicateKind.StartedOnWetTyres => GoalPredicate.StartedOnWetTyres(),
+            GoalPredicateKind.ClassPositionAtMost => GoalPredicate.ClassPositionAtMost(integer),
+            GoalPredicateKind.ClassGridPositionAtMost => GoalPredicate.ClassGridPositionAtMost(integer),
+            GoalPredicateKind.ChampionshipPointsAtLeast => GoalPredicate.ChampionshipPointsAtLeast(integer),
+            GoalPredicateKind.ClassFastestSector => GoalPredicate.ClassFastestSector(integer),
+            GoalPredicateKind.ClassAnyFastestSector => GoalPredicate.ClassAnyFastestSector(),
+            GoalPredicateKind.OvertakesAtLeast => GoalPredicate.OvertakesAtLeast(integer),
+            GoalPredicateKind.ZeroIncidents => GoalPredicate.ZeroIncidents(),
+            GoalPredicateKind.ZeroReceivedPenalties => GoalPredicate.ZeroReceivedPenalties(),
+            GoalPredicateKind.ZeroPitStops => GoalPredicate.ZeroPitStops(),
+            GoalPredicateKind.FinishFuelFractionBelow => GoalPredicate.FinishFuelFractionBelow(number / 100),
+            GoalPredicateKind.FinishVirtualEnergyFractionBelow => GoalPredicate.FinishVirtualEnergyFractionBelow(number / 100),
+            GoalPredicateKind.ContinuousFollowing => GoalPredicate.ContinuousFollowing(number, duration),
+            _ => null
+        };
+        return predicate?.IsSupported == true;
+    }
+    private string KindLabel(GoalPredicateKind kind) => kind switch
+    {
+        GoalPredicateKind.Finished => Text.T("Finish race", "完成比赛"),
+        GoalPredicateKind.PitStopsAtLeast => Text.T("Pit visits", "进站次数"),
+        GoalPredicateKind.RefuellingStopsAtLeast => Text.T("Refuelling stops", "进站加油"),
+        GoalPredicateKind.TyreChangesAtLeast => Text.T("Full tyre changes", "整套换胎"),
+        GoalPredicateKind.WetTyreChangesAtLeast => Text.T("Change to wet tyres", "中途换雨胎"),
+        GoalPredicateKind.DryTyreChangesAtLeast => Text.T("Change to dry tyres", "中途换干胎"),
+        GoalPredicateKind.StartedOnWetTyres => Text.T("Start race on wet tyres", "雨胎起步"),
+        GoalPredicateKind.ClassPositionAtMost => Text.T("GT3 finish position", "GT3 完赛名次"),
+        GoalPredicateKind.ClassGridPositionAtMost => Text.T("GT3 grid position", "GT3 发车名次"),
+        GoalPredicateKind.ChampionshipPointsAtLeast => Text.T("Series points", "系列赛总积分"),
+        GoalPredicateKind.ClassFastestSector => Text.T("Fastest GT3 sector", "指定赛段 GT3 最快"),
+        GoalPredicateKind.ClassAnyFastestSector => Text.T("Fastest GT3 in any sector", "任一赛段 GT3 最快"),
+        GoalPredicateKind.OvertakesAtLeast => Text.T("Overtakes", "完成超车"),
+        GoalPredicateKind.ZeroIncidents => Text.T("Zero incidents", "零事故"),
+        GoalPredicateKind.ZeroReceivedPenalties => Text.T("No penalties received", "零处罚（未收到处罚）"),
+        GoalPredicateKind.ZeroPitStops => Text.T("Zero pit stops", "零进站"),
+        GoalPredicateKind.FinishFuelFractionBelow => Text.T("Fuel remaining at finish", "完赛剩余燃油"),
+        GoalPredicateKind.FinishVirtualEnergyFractionBelow => Text.T("Virtual energy at finish", "完赛剩余虚拟能量"),
+        GoalPredicateKind.ContinuousFollowing => Text.T("Continuous following", "持续跟车"),
+        _ => kind.ToString()
+    };
+    private sealed class DraftGoal
+    {
+        public string Id = "", Value = "1", Duration = "1";
+        public GoalPredicateKind Kind;
+        public CareerContentGoal? Original;
+        private string initialValue = "", initialDuration = "";
+        private GoalPredicateKind initialKind;
+        public bool Unchanged => Original is not null && Kind == initialKind && Value == initialValue && Duration == initialDuration;
+        public static DraftGoal New(bool overall)
+        {
+            var predicate = overall ? GoalPredicate.ChampionshipPointsAtLeast(1) : GoalPredicate.Finished();
+            var row = From(CareerGoalDescription.WithPredicate(null, "goal-" + Guid.NewGuid().ToString("N"), predicate));
+            row.Original = null;
+            return row;
+        }
+        public static DraftGoal From(CareerContentGoal goal)
+        {
+            var p = goal.Predicate;
+            var row = new DraftGoal { Id = goal.Id, Original = goal, Kind = p.Kind,
+                Value = (p.ClassPosition ?? p.MinimumPoints ?? p.Sector ?? p.MinimumOvertakes ?? p.MinimumCount)?.ToString(CultureInfo.InvariantCulture)
+                    ?? (p.MaximumRemainingFraction is { } fraction ? (fraction * 100).ToString("G15", CultureInfo.InvariantCulture)
+                    : p.MaximumGapSeconds?.ToString("R", CultureInfo.InvariantCulture)) ?? "1",
+                Duration = p.MinimumDurationSeconds?.ToString("R", CultureInfo.InvariantCulture) ?? "1" };
+            row.initialKind = row.Kind; row.initialValue = row.Value; row.initialDuration = row.Duration;
+            return row;
+        }
+    }
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

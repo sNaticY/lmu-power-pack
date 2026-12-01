@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="680" viewBox="165 295 930 680">
+ <title>LMU Power Pack icon concept</title>
+
+ <desc>Editable single P motorsport icon, with a surrounding ribbon and checkered flag.</desc>
+ <g>
+  <title>Layer 1</title>
+  <path d="m409.79774,308.73319l481.20231,-0.11787c129.69229,3.07692 206.46152,110.07687 181.99997,201.76925l-48.92311,192.92311c-24,93 -81.07692,141.69231 -168.07692,141.69231l-47,0l-11,35l-110,0l33.80769,-87.07692l110.19231,-1.92308c60,0 100,-34 119,-91l45,-152c28,-93 -24,-167 -116,-167l-493.96783,-0.96154l23.76557,-71.30528z" fill="#ffffff" id="white-ribbon" />
+  <path d="m378.07692,412.53848l496,0c73,0 110,54 89,125l-41,137c-17,55 -54,82 -118,82l-386,0l-72,205l-167,0l199,-549zm119,109l-41,118l299,0c30,0 45,-11 55,-39l15,-46c7,-21 -5,-33 -26,-33l-302,0z" fill-rule="evenodd" fill="#ffffff" id="red-p" />
+  <path stroke="null" d="m574.96154,878.96154l114,0l-28.23077,70.14862l-115.23077,1.96678l29.46154,-72.1154z" fill="#ffffff" id="checker-lower" />
+  <path stroke="null" d="m518.22429,812.72165l82.66056,-0.18634l-27.26925,63.92647l-82.15393,0l26.76262,-63.74012z" fill="#ffffff" id="svg_1" />
+  <path stroke="null" d="m424.55076,876.56764l68.64204,0l-24.19235,50.37808l-70.80782,0l26.35812,-50.37808z" fill="#ffffff" id="svg_2" />
+ </g>
+</svg>

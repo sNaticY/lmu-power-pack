@@ -1,0 +1,290 @@
+@using System.Collections.Immutable
+@using System.Text.Json
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Lmu
+@using LMUPowerPack.Settlement.Content
+@using LMUPowerPack.App.Ui.Career
+@inject IJSRuntime JS
+
+<section class="content-editor" aria-label="@Text.T("Career content editor", "生涯内容编辑器")">
+    <div class="eyebrow">@Text.T("DEBUG / CONTENT AUTHORING", "调试 / 内容编辑")</div>
+    <h2>@Text.T("Career content editor", "生涯内容编辑器")</h2>
+    <p>@Text.T("Drag map nodes to reposition them; click a node to edit. Changes take effect only after saving JSON.", "拖动地图节点调整位置；点击节点编辑。修改仅在“保存 JSON”后生效。")</p>
+    <div class="editor-actions">
+        <button class="primary-button" disabled="@(Busy || EditingPrerequisites)" @onclick="OnSave">@Text.T("Save JSON", "保存 JSON")</button>
+        <button disabled="@(Busy || EditingPrerequisites)" @onclick="OnAdd">@Text.T("＋ Add event", "＋ 添加比赛")</button>
+        <button disabled="@(Busy || EditingPrerequisites || Node is null)" @onclick="OnDelete">@Text.T("Delete selected node", "删除所选节点")</button>
+        <button disabled="@(Busy || EditingPrerequisites)" @onclick="OnReload">@Text.T("Reload from disk", "从磁盘重载")</button>
+    </div>
+    <p class="storage-path">@FilePath</p>
+    @if (!string.IsNullOrEmpty(Message)) { <p role="status" class="career-action-message">@DisplayMessage(Message)</p> }
+    @if (Node is { } node)
+    {
+        <fieldset class="prerequisite-editor">
+            <legend>@Text.T("Prerequisites", "前置节点")</legend>
+            <p>@Text.T("Any one of these events needs at least one star. With none selected, there is no prerequisite.", "任一前置赛事获得至少 1 星即可；未选择时没有前置要求。")</p>
+            <p>@(node.Prerequisites.Length == 0 ? Text.T("None selected", "未选择前置节点") : string.Join("、", node.Prerequisites.Select(id => Nodes.FirstOrDefault(n => n.Id == id)?.Title ?? id)))</p>
+            <button class="@(EditingPrerequisites ? "primary-button" : "")" disabled="@Busy" aria-pressed="@(EditingPrerequisites ? "true" : "false")" @onclick="OnTogglePrerequisites">@(EditingPrerequisites ? Text.T("Done selecting", "完成") : Text.T("Edit prerequisites on map", "编辑前置节点"))</button>
+            @if (EditingPrerequisites) { <p role="status">@Text.T("Click map nodes to add or remove them. Highlighted nodes are selected; click Done when finished.", "点击地图上的节点添加或取消前置，亮框表示已选；完成后点击“完成”。")</p> }
+        </fieldset>
+        <fieldset class="connection-editor">
+            <legend>@Text.T("Connection route", "连接线路径")</legend>
+            @if (node.Prerequisites.Length == 0)
+            {
+                <p>@Text.T("This node has no prerequisite connections. Set prerequisites to edit a route.", "此节点没有前置连接。设置前置比赛后即可编辑路径。")</p>
+            }
+            else
+            {
+                <label>@Text.T("Choose incoming connection", "选择入站连接")<select value="@RouteFrom" @onchange="e => OnRouteFrom.InvokeAsync(e.Value?.ToString() ?? string.Empty)">
+                    @foreach (var from in node.Prerequisites) { <option value="@from">@from → @node.Title</option> }
+                </select></label>
+                <div class="editor-actions">
+                    <button disabled="@(Busy || EditingPrerequisites)" aria-pressed="@(RouteDrawing ? "true" : "false")" @onclick="OnToggleRoute">@(RouteDrawing ? Text.T("Finish marking route", "完成路径标记") : Text.T("Mark waypoints on map", "在地图标记途经格"))</button>
+                    <button disabled="@(Busy || RouteCells.Length == 0)" @onclick="OnUndoRoute">@Text.T("Undo last waypoint", "撤销最后途经格")</button>
+                    <button disabled="@(Busy || RouteCells.Length == 0)" @onclick="OnClearRoute">@Text.T("Restore automatic route", "恢复自动走线")</button>
+                </div>
+                <p>@(RouteDrawing ? Text.T("Marking: click empty map cells in order; drag empty space to pan.", "正在标记：按顺序点击地图空白格；拖动空白处仍可平移。") : Text.T("Custom waypoints stay fixed on the map when panning or zooming.", "自定义途经格固定在地图上，不随平移或缩放改变。")) @Text.T("Each cell is 112px; columns and rows start at 0. Add waypoints at turns.", "每格 112px，列/行从 0 开始。转弯处可加入途经格。")</p>
+                @for (var i = 0; i < RouteCells.Length; i++)
+                {
+                    var index = i;
+                    var cell = RouteCells[i];
+                    <div class="editor-route-cell">
+                        <span>@(i + 1)</span>
+                        <label>@Text.T("Column", "列")<input type="number" min="0" max="89" @bind:get="cell.Column" @bind:set="(int v) => SetRouteCell(index, cell with { Column = v })" /></label>
+                        <label>@Text.T("Row", "行")<input type="number" min="0" max="89" @bind:get="cell.Row" @bind:set="(int v) => SetRouteCell(index, cell with { Row = v })" /></label>
+                        <button aria-label="@Text.T("Remove waypoint {0}", "移除途经格 {0}", i + 1)" @onclick="() => RemoveRouteCell(index)">×</button>
+                    </div>
+                }
+            }
+        </fieldset>
+        <div class="editor-fields">
+            <label>@Text.T("Stable ID ", "稳定 ID ")<input @bind:get="node.Id" @bind:set="v => Change(node with { Id = v })" /></label>
+            <label>@Text.T("Node type ", "节点类型 ")<select @key="typeSelectRevision" value="@node.Type" @onchange="ChangeType"><option value="@EventType.Single" disabled="@(node.Type == EventType.Championship)">@Text.T("Single race", "单场比赛")</option><option value="@EventType.Championship">@Text.T("Series", "系列赛")</option></select></label>
+            <label>@Text.T("Event name ", "比赛名称 ")<input @bind:get="node.Title" @bind:set="v => Change(node with { Title = v })" /></label>
+            <label>@Text.T("Track display name ", "赛道显示名 ")<input @bind:get="node.Venue" @bind:set="v => Change(node with { Venue = v })" /></label>
+            <label>X <input type="number" min="0" max="10000" @bind:get="node.X" @bind:set="(double v) => Change(node with { X = v })" /></label>
+            <label>Y <input type="number" min="0" max="10000" @bind:get="node.Y" @bind:set="(double v) => Change(node with { Y = v })" /></label>
+            <label>@Text.T("Required license ", "执照要求 ")<select @bind:get="node.RequiredGrade" @bind:set="(LicenseGrade v) => Change(node with { RequiredGrade = v })">@foreach (var grade in Enum.GetValues<LicenseGrade>()) { <option value="@grade">@grade</option> }</select></label>
+            <label>@Text.T("Stars required ", "星数门槛 ")<input type="number" min="0" @bind:get="node.StarsRequired" @bind:set="(int v) => Change(node with { StarsRequired = v })" /></label>
+            <label>@Text.T("Season ", "赛季 ")<select value="@node.Execution.Season" @onchange="ChangeSeason">@foreach (var season in LmuSeasonContent.Seasons) { <option value="@season.Id">@LmuSeasonContent.DisplayName(season.Id)</option> }</select></label>
+            <label>@Text.T("Native track ID ", "赛道原生 ID ")<input @bind:get="node.Execution.TrackAssetId" @bind:set="v => Execution(node.Execution with { TrackAssetId = v })" /></label>
+            @if (Tracks.Count > 0)
+            {
+                <label>@Text.T("Choose track from LMU catalog ", "从当前 LMU 目录选赛道 ")<select value="@node.Execution.TrackAssetId" @onchange="ChooseTrack"><option value="">@Text.T("Choose a track…", "选择实际赛道…")</option>@foreach (var track in Tracks) { <option value="@track.Id">@track.Name @(track.Owned ? "" : "[DLC]")</option> }</select></label>
+            }
+            <label>AI Delta <input type="number" min="-25" max="25" @bind:get="node.Execution.Ai.EventDelta" @bind:set="(int v) => Execution(node.Execution with { Ai = AiProfile.Manual(node.Execution.Ai.InitialValue, v) })" /></label>
+            <label>@Text.T("Opponent grid ", "对手阵容 ")<select @bind:get="node.Execution.GridMode" @bind:set="(LmuGridMode v) => Execution(node.Execution with { GridMode = v, ParticipantCountExpectation = 0 })"><option value="@LmuGridMode.SeasonPreset">@Text.T("Season preset", "赛季预设")</option><option value="@LmuGridMode.FullGrid">@Text.T("Full Grid", "完整阵容")</option></select></label>
+            @if (node.Execution.Rules is { } rules)
+            {
+                <label>@Text.T("Fuel multiplier ", "燃油倍率 ")<input type="number" min="1" max="3" @bind:get="rules.FuelMultiplier" @bind:set="(int v) => Execution(node.Execution with { Rules = rules with { FuelMultiplier = v } })" /></label>
+                <label>@Text.T("Tyre multiplier ", "轮胎倍率 ")<input type="number" min="1" max="3" @bind:get="rules.TyreMultiplier" @bind:set="(int v) => Execution(node.Execution with { Rules = rules with { TyreMultiplier = v } })" /></label>
+                <label>@Text.T("Race time scale ", "比赛时间倍率 ")<input type="number" min="1" max="60" placeholder="@Text.T("LMU default", "LMU 默认")" @bind:get="rules.TimeScale" @bind:set="(int? v) => Execution(node.Execution with { Rules = rules with { TimeScale = v } })" /></label>
+                <label>@Text.T("Private qualifying ", "私人排位 ")<input type="checkbox" @bind:get="rules.PrivateQualifying" @bind:set="(bool v) => Execution(node.Execution with { Rules = rules with { PrivateQualifying = v } })" /></label>
+                <label>@Text.T("Start procedure ", "起跑方式 ")<select @bind:get="rules.FormationLap" @bind:set="(int v) => Execution(node.Execution with { Rules = rules with { FormationLap = v } })">@if (rules.FormationLap is not (2 or 4)) { <option value="@rules.FormationLap">@Text.T("Unsupported single-player start ({0})", "单人模式不支持的起步方式（{0}）", rules.FormationLap)</option> }<option value="2">@Text.T("Rolling", "滚动起步")</option><option value="4">@Text.T("Fast rolling", "快速滚动起步")</option></select></label>
+            }
+            else
+            {
+                <label>@Text.T("Wear multiplier ", "磨损倍率 ")<input type="number" min="1" @bind:get="node.Execution.WearMultiplier" @bind:set="(int v) => Execution(node.Execution with { WearMultiplier = v })" /></label>
+            }
+        </div>
+        <fieldset class="grid-classes-editor">
+            <legend>@Text.T("Grid classes / multiclass racing", "参赛组别 / 混跑")</legend>
+            @foreach (var filter in LmuSeasonContent.GridFiltersFor(node.Execution.Season))
+            {
+                <label><input type="checkbox" checked="@node.Execution.GridClasses.Contains(filter)" disabled="@(node.Execution.GridClasses.Length == 1 && node.Execution.GridClasses.Contains(filter))" @onchange="e => ChangeGridClass(filter, e.Value is true)" /> @LmuSeasonContent.GridClassDisplayName(filter)</label>
+            }
+            <p>@Text.T("Opponent counts come from LMU for this track and these classes. The player's class remains GT3.", "对手数量由 LMU 按赛道和所选组别确定。玩家组别仍为 GT3。")</p>
+        </fieldset>
+        <p>@Text.T("Changing the ID also updates prerequisite connections. Nodes and targets with formal records are protected when saving. Series round id, title, venue, execution and dispatch are edited in advanced JSON; joined boxes represent the overview and rounds.", "改 ID 会同步更新前置连接。已有正式记录的节点和目标受保存保护。系列赛轮次的 id、title、venue、execution 和 dispatch 仍在高级 JSON 中编辑；连体方框为总览＋各轮。")</p>
+        @if (node.Type == EventType.Championship) { <p>@Text.T("To avoid losing extra rounds and points targets, a series cannot be switched directly back to a single race. Edit advanced JSON and reload the draft to convert it.", "为避免丢失额外轮次及总积分目标，不能直接切回单场；如需转换，请在高级 JSON 中手动处理并重载草稿。")</p> }
+        @if (!string.IsNullOrEmpty(typeError)) { <p role="alert">@typeError</p> }
+        <CareerGoalEditor @key='(node.Id + ":overall")' Goals="node.Goals" Overall="@(node.Type == EventType.Championship)" RequireOne="true" Heading="@(node.Type == EventType.Championship ? Text.T("Series points targets", "系列赛总积分目标") : Text.T("Event star targets", "比赛星目标"))" Busy="Busy" OnApply="goals => Change(node with { Goals = goals })" />
+        @if (node.Type == EventType.Championship && node.Rounds is { } rounds)
+        {
+            @for (var i = 0; i < rounds.Length; i++)
+            {
+                var index = i;
+                var round = rounds[index];
+                <label class="editor-notes">@Text.T("Round {0} description (English)", "第 {0} 站简介（英文）", index + 1)<textarea rows="6" @bind:get="round.Description" @bind:set="v => ChangeRoundDescription(index, v, false)"></textarea></label>
+                <label class="editor-notes">@Text.T("Round {0} description (Chinese)", "第 {0} 站简介（中文）", index + 1)<textarea rows="6" @bind:get="round.DescriptionZh" @bind:set="v => ChangeRoundDescription(index, v, true)"></textarea></label>
+                <CareerGoalEditor @key='(node.Id + ":" + round.Id)' Goals="round.Goals" Heading="@Text.T("Round {0} · {1} star targets", "第 {0} 轮 · {1} 星目标", index + 1, round.Title)" Busy="Busy" OnApply="goals => ChangeRoundGoals(index, goals)" />
+            }
+        }
+        @foreach (var session in node.Execution.Sessions)
+        {
+            <fieldset @key="session.Kind">
+                <legend>@session.Kind</legend>
+                <div class="editor-fields">
+                    <label>@Text.T("Duration / minutes ", "时长 / 分钟 ")<input type="number" min="1" max="1440" @bind:get="session.Length.TotalMinutes" @bind:set="(double v) => Session(session with { Length = TimeSpan.FromMinutes(v) })" /></label>
+                    <label>@Text.T("Start time ", "开始时间 ")<select @bind:get="session.StartTime" @bind:set="(LmuRaceStartTime v) => Session(session with { StartTime = v })">@foreach (var time in Enum.GetValues<LmuRaceStartTime>()) { <option value="@time">@time</option> }</select></label>
+                    <label>@Text.T("Track rubber ", "路面橡胶 ")<select @bind:get="session.Road.Rubber" @bind:set="(LmuTrackRubber v) => Session(session with { Road = session.Road with { Rubber = v } })">@foreach (var rubber in Enum.GetValues<LmuTrackRubber>()) { <option value="@rubber">@rubber</option> }</select></label>
+                    <label>@Text.T("Standing water ", "路面积水 ")<select @bind:get="session.Road.Water" @bind:set="(LmuStandingWater v) => Session(session with { Road = session.Road with { Water = v } })">@foreach (var water in Enum.GetValues<LmuStandingWater>()) { <option value="@water">@water</option> }</select></label>
+                </div>
+                <small>@Text.T("Weather: start → 25% → 50% → 75% → end", "天气曲线：开始 → 25% → 50% → 75% → 结束")</small>
+                @for (var i = 0; i < session.Weather.Length; i++)
+                {
+                    var index = i;
+                    var weather = session.Weather[i];
+                    <div class="editor-weather">
+                        <span>@(i * 25)%</span>
+                        <label>@Text.T("Sky ", "天空 ")<select @bind:get="weather.Sky" @bind:set="(LmuSkyCover v) => Weather(session, index, weather with { Sky = v })">@foreach (var sky in Enum.GetValues<LmuSkyCover>()) { <option value="@sky">@sky</option> }</select></label>
+                        <label>@Text.T("Rain chance % ", "降雨概率 % ")<input type="number" min="0" max="100" @bind:get="weather.RainChance" @bind:set="(int v) => Weather(session, index, weather with { RainChance = v })" /></label>
+                        <label>@Text.T("Temperature °C ", "气温 °C ")<input type="number" min="-20" max="60" placeholder="@Text.T("LMU default", "LMU 默认")" @bind:get="weather.Temperature" @bind:set="(int? v) => Weather(session, index, weather with { Temperature = v })" /></label>
+                    </div>
+                }
+            </fieldset>
+        }
+        <label class="editor-notes">@Text.T("Map event logo", "地图赛事标志")<select @bind:get="node.Logo" @bind:set="v => Change(node with { Logo = v })">
+            <option value="">@Text.T("Default", "默认")</option>
+            @if (node.Type == EventType.Single)
+            {
+                <optgroup label="@Text.T("Race groups", "比赛组别")">
+                    @foreach (var badge in CareerRaceBadge.All)
+                    {
+                        <option value="@badge.Key">@badge.Name</option>
+                    }
+                </optgroup>
+            }
+            else
+            {
+                <optgroup label="@Text.T("Series badges", "系列赛图标")">
+                    @foreach (var badge in CareerSeriesBadge.All)
+                    {
+                        <option value="@badge.Key">@badge.Name</option>
+                    }
+                </optgroup>
+            }
+            @foreach (var logo in new[] { "sprint", "pit", "fuel", "day", "night", "rain", "weather", "multiclass", "endurance", "temperature", "rain-series", "light-tour", "temperature-series", "skies-cup", "sprint-tour", "endurance-tour" }) { <option value="@logo">@logo</option> }
+        </select></label>
+        <label class="editor-notes">@Text.T("Event description (English)", "赛事简介（英文）")<textarea rows="6" @bind:get="node.Description" @bind:set="v => Change(node with { Description = v })"></textarea></label>
+        <label class="editor-notes">@Text.T("Event description (Chinese)", "赛事简介（中文）")<textarea rows="6" @bind:get="node.DescriptionZh" @bind:set="v => Change(node with { DescriptionZh = v })"></textarea></label>
+        <label class="editor-notes">@Text.T("Notes / editing instructions for agent", "备注 / 给 agent 的编辑要求")<textarea rows="6" placeholder="@Text.T("For example: rain gradually in the second half, temperature falling from 25°C to 20°C; keep the race length and targets.", "例如：后半程逐渐下雨，气温从 25°C 降至 20°C；请保留比赛时长和目标。")" @bind:get="node.Notes" @bind:set="v => Change(node with { Notes = v })"></textarea></label>
+        <p>@Text.T("Notes are not executable configuration. Ask an agent to edit fields such as weather in the file below, then reload. No AI service is called automatically.", "备注不是可执行配置。让 agent 编辑下方路径中的 weather 等字段，然后重载。没有自动调用 AI 服务。")</p>
+        <details @ontoggle="RefreshJson">
+            <summary>@Text.T("Advanced node JSON: rounds, layout and exact machine mappings", "高级节点 JSON：轮次、布局和精确机器映射")</summary>
+            <p>@Text.T("A null dispatch reuses an existing mapping only for the same track. New tracks require real TrackData, SceneDesc and session information. Do not guess native IDs.", "dispatch 为 null 时仅复用同一赛道的现有映射；新赛道必须填写真实 TrackData、SceneDesc 和会话信息。不要猜测原生 ID。")</p>
+            <p>@Text.T("Edit targets above by type and parameters. New targets are worth one star with generated descriptions; unchanged existing targets keep their names and stars. You can also edit JSON here, but targets with formal records remain protected. Each series round can specify execution and dispatch, or inherit the node configuration. Round targets support race goals; node goals support series points only. Follow the existing JSON enum format.", "目标可在上方按类型和参数编辑，新目标固定 1 星、描述自动生成；旧目标未修改时保留原名称和星数。也可在这里直接修改 JSON，但已有正式记录的目标仍受保存保护。系列赛每轮 execution / dispatch 可单独填写；省略时回退节点级配置。轮次目标支持比赛目标，节点 goals 仅支持总积分目标。请按文件现有 JSON 枚举格式填写。")</p>
+            <textarea class="editor-json" rows="20" @bind="advancedJson" spellcheck="false"></textarea>
+            <button @onclick="ApplyJson">@Text.T("Apply node JSON to draft", "应用节点 JSON 到草稿")</button>
+            @if (!string.IsNullOrEmpty(jsonError)) { <p role="alert">@jsonError</p> }
+        </details>
+    }
+</section>
+
+@code {
+    private string DisplayMessage(string message)
+    {
+        if (Text.Language == LMUPowerPack.Ui.UiLanguage.Chinese) return message;
+        return message switch
+        {
+            "有未保存修改" => "Unsaved changes",
+            "节点已从草稿删除，尚未保存" => "Node removed from draft; not saved yet",
+            "新节点尚未保存" => "New node not saved yet",
+            "JSON 已保存，生涯地图和新比赛已使用此配置。" => "JSON saved. The career map and new races now use this configuration.",
+            "已从磁盘重载。" => "Reloaded from disk.",
+            _ when message.StartsWith("修改未应用：") => "Changes not applied: " + message[6..],
+            _ when message.StartsWith("未删除：") => "Not deleted: " + message[4..],
+            _ when message.StartsWith("未保存：") => "Not saved: " + message[4..],
+            _ when message.StartsWith("重载失败，保留当前内容：") => "Reload failed; current content retained: " + message[12..],
+            _ => message
+        };
+    }
+    [Parameter] public CareerContentNode? Node { get; set; }
+    [Parameter] public IReadOnlyList<CareerContentNode> Nodes { get; set; } = [];
+    [Parameter] public bool EditingPrerequisites { get; set; }
+    [Parameter] public EventCallback OnTogglePrerequisites { get; set; }
+    [Parameter] public string FilePath { get; set; } = "";
+    [Parameter] public string Message { get; set; } = "";
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public IReadOnlyList<LmuAsset> Tracks { get; set; } = [];
+    [Parameter] public EventCallback<CareerContentNode> OnChange { get; set; }
+    [Parameter] public EventCallback OnAdd { get; set; }
+    [Parameter] public EventCallback OnDelete { get; set; }
+    [Parameter] public EventCallback OnSave { get; set; }
+    [Parameter] public EventCallback OnReload { get; set; }
+    [Parameter] public string RouteFrom { get; set; } = "";
+    [Parameter] public bool RouteDrawing { get; set; }
+    [Parameter] public EventCallback<string> OnRouteFrom { get; set; }
+    [Parameter] public EventCallback OnToggleRoute { get; set; }
+    [Parameter] public EventCallback OnUndoRoute { get; set; }
+    [Parameter] public EventCallback OnClearRoute { get; set; }
+    private CareerRouteCell[] RouteCells => Node?.ConnectionRoutes?.GetValueOrDefault(RouteFrom) ?? [];
+    private Task SetRouteCells(CareerRouteCell[] cells)
+    {
+        var routes = Node!.ConnectionRoutes is null ? new Dictionary<string, CareerRouteCell[]>() : new(Node.ConnectionRoutes);
+        if (cells.Length == 0) routes.Remove(RouteFrom); else routes[RouteFrom] = cells;
+        return Change(Node with { ConnectionRoutes = routes.Count == 0 ? null : routes });
+    }
+    private Task SetRouteCell(int index, CareerRouteCell cell) => SetRouteCells(RouteCells.Select((c, i) => i == index ? cell : c).ToArray());
+    private Task RemoveRouteCell(int index) => SetRouteCells(RouteCells.Where((_, i) => i != index).ToArray());
+    private string advancedJson = "", jsonError = "";
+    private string typeError = "";
+    private int typeSelectRevision;
+    private string? jsonNode;
+    protected override void OnParametersSet() { if (jsonNode != Node?.Id) { jsonNode = Node?.Id; RefreshJson(); } }
+    private void RefreshJson() { advancedJson = JsonSerializer.Serialize(Node, CareerContentStore.JsonOptions); jsonError = ""; }
+    private Task Change(CareerContentNode node) => OnChange.InvokeAsync(node);
+    private Task ChangeRoundGoals(int index, CareerContentGoal[] goals)
+    {
+        if (Node?.Rounds is not { } rounds || index >= rounds.Length) return Task.CompletedTask;
+        var updated = rounds.ToArray();
+        updated[index] = updated[index] with { Goals = goals };
+        return Change(Node with { Rounds = updated });
+    }
+    private Task ChangeRoundDescription(int index, string? value, bool chinese)
+    {
+        if (Node?.Rounds is not { } rounds || index >= rounds.Length) return Task.CompletedTask;
+        var updated = rounds.ToArray();
+        updated[index] = chinese ? updated[index] with { DescriptionZh = value } : updated[index] with { Description = value };
+        return Change(Node with { Rounds = updated });
+    }
+    private async Task ChangeType(ChangeEventArgs args)
+    {
+        typeError = "";
+        try
+        {
+            if (Node is not { Type: EventType.Single } node || args.Value?.ToString() != EventType.Championship.ToString()) return;
+            if (node.Goals.Length is not (3 or 5)) { typeError = Text.T("Automatic conversion requires three or five single-race targets; use advanced JSON instead.", "自动转换需要三个或五个单场目标；请使用高级 JSON 编辑。"); return; }
+            if (!await JS.InvokeAsync<bool>("confirm", Text.T("Convert to a two-round series? Each round copies this track and settings and has three independent targets. The overall targets become cumulative points thresholds. The node ID stays the same. This is not saved to disk yet.", "转换为两轮系列赛？每轮复制当前赛道和配置，设三个独立目标；整体目标改为累计积分档位，保留目标数量。节点 ID 不变，尚未保存到磁盘。"))) return;
+            await Change(CareerContentTypeConversion.ToSeries(node));
+        }
+        catch (Exception ex) { typeError = Text.T("Not converted: ", "未转换：") + ex.Message; }
+        finally { typeSelectRevision++; }
+    }
+    private Task Execution(ExecutionProfile execution) => Change(Node! with { Execution = execution });
+    private Task ChangeSeason(ChangeEventArgs args)
+    {
+        var season = args.Value?.ToString() ?? Node!.Execution.Season;
+        var allowed = LmuSeasonContent.GridFiltersFor(season);
+        var filters = Node!.Execution.GridClasses.Where(allowed.Contains).ToImmutableArray();
+        if (filters.IsDefaultOrEmpty) filters = allowed.Contains("GT3") ? ["GT3"] : allowed.ToImmutableArray();
+        return Execution(Node.Execution with { Season = season, GridClasses = filters, ParticipantCountExpectation = 0 });
+    }
+    private Task ChangeGridClass(string filter, bool enabled)
+    {
+        var execution = Node!.Execution;
+        var filters = LmuSeasonContent.GridFiltersFor(execution.Season)
+            .Where(value => value == filter ? enabled : execution.GridClasses.Contains(value)).ToImmutableArray();
+        return filters.IsDefaultOrEmpty ? Task.CompletedTask
+            : Execution(execution with { GridClasses = filters, ParticipantCountExpectation = 0 });
+    }
+    private Task Session(SessionProfile session) => Execution(Node!.Execution with { Sessions = Node.Execution.Sessions.Select(s => s.Kind == session.Kind ? session : s).ToImmutableArray() });
+    private Task Weather(SessionProfile session, int index, LmuWeatherNode weather) => Session(session with { Weather = session.Weather.SetItem(index, weather) });
+    private Task ChooseTrack(ChangeEventArgs args)
+    {
+        var track = Tracks.FirstOrDefault(t => t.Id == args.Value?.ToString());
+        return track is null ? Task.CompletedTask : Change(Node! with { Venue = track.Name, Execution = Node.Execution with { TrackAssetId = track.Id }, Dispatch = null });
+    }
+    private async Task ApplyJson()
+    {
+        try
+        {
+            var node = JsonSerializer.Deserialize<CareerContentNode>(advancedJson, CareerContentStore.JsonOptions) ?? throw new InvalidDataException("Empty node.");
+            // Full pack validation is performed by the parent before accepting the node.
+            await Change(node); jsonError = "";
+        }
+        catch (Exception ex) { jsonError = ex.Message; }
+    }
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

@@ -1,0 +1,122 @@
+@using LMUPowerPack.Domain
+@using LMUPowerPack.Settlement.Career
+@using LMUPowerPack.App.Ui.Career
+@using System.Globalization
+
+<section class="career-overview" aria-labelledby="career-stats-title">
+    <div class="eyebrow">@Text.T("YOUR CAREER", "你的生涯")</div>
+    <h1 id="career-stats-title">@Text.T("Career stats", "生涯统计")</h1>
+    @if (Career is { } career)
+    {
+        <div class="career-stats-summary">
+        <article class="claimed-stars-card">
+            <div class="section-title">@Text.T("CLAIMED STARS", "已获星数")</div>
+            <div class="claimed-stars-value"><span aria-hidden="true">✦</span><strong>@ClaimedStars</strong></div>
+            <p>@Text.T("Earned on your career journey", "在生涯旅程中获得")</p>
+        </article>
+        <section class="license-progression" aria-label="@Text.T("Safety license progression", "安全执照进度")">
+            <div class="section-title">@Text.T("LICENSE PROGRESSION ", "执照进度 ")<small>@Text.T("{0} LICENSE", "{0} 级执照", career.Grade)</small></div>
+            <ol class="license-ladder">
+                @foreach (var grade in Enum.GetValues<LicenseGrade>())
+                {
+                    <li class="@(grade == career.Grade ? "current" : grade < career.Grade ? "passed" : "")" aria-current="@(grade == career.Grade ? "step" : null)"><span>@grade</span><small>@(grade == career.Grade ? Text.T("CURRENT", "当前") : grade < career.Grade ? Text.T("REACHED", "已达成") : "")</small></li>
+                }
+            </ol>
+            <div class="license-progress-caption"><span>@career.Grade · @career.GradeScore.ToString("0.00")</span><span>@(career.Grade == LicenseGrade.A ? Text.T("Highest license", "最高级执照") : Text.T("{0} to {1} · promotion at 3.00", "距 {1} 级还差 {0} · 达到 3.00 晋级", Math.Max(0, 3m - career.GradeScore).ToString("0.00"), (LicenseGrade)((int)career.Grade + 1)))</span></div>
+            <div class="license-score-track" role="progressbar" aria-label="@Text.T("Progress to next license", "距离下一执照的进度")" aria-valuemin="0" aria-valuemax="@(career.Grade == LicenseGrade.A ? 5 : 3)" aria-valuenow="@career.GradeScore.ToString(System.Globalization.CultureInfo.InvariantCulture)"><span style="width:@ScorePercent(career)%"></span></div>
+        </section>
+        </div>
+        <section class="safety-history" aria-labelledby="safety-history-title">
+            <header class="safety-history-heading">
+                <div><div class="eyebrow">@Text.T("RECENT PERFORMANCE", "近期表现")</div><h2 id="safety-history-title">@Text.T("Safety rating history", "安全评分历史")</h2></div>
+                <span class="history-window">@Text.T("LAST 12 SETTLED WEEKENDS", "最近 12 个已结算赛事周末")</span>
+            </header>
+            @if (history.Count > 0)
+            {
+                <div class="safety-chart-wrap">
+                    <svg class="safety-chart" viewBox="0 0 960 280" role="img" aria-label="@Text.T("Safety rating after each settled weekend, on a zero to five scale", "各已结算赛事周末后的安全评分，范围为零到五")">
+                        @for (var tick = 0; tick <= 5; tick++)
+                        {
+                            var y = 230 - tick * 40;
+                            <g class="chart-grid"><line x1="48" y1="@y" x2="920" y2="@y" /><text x="28" y="@(y + 4)" text-anchor="end">@tick.ToString("0.0")</text></g>
+                        }
+                        @if (history.Count > 1)
+                        {
+                            <polygon class="chart-area" points="@($"{X(0)},230 {ChartPoints} {X(history.Count - 1)},230")" />
+                            <polyline class="chart-line" points="@ChartPoints" />
+                        }
+                        @for (var i = 0; i < history.Count; i++)
+                        {
+                            var point = history[i];
+                            <g class="chart-point" tabindex="0">
+                                <title>@PointLabel(point)</title>
+                                <circle class="chart-point-hit" cx="@X(i)" cy="@Y(point)" r="14" />
+                                <circle cx="@X(i)" cy="@Y(point)" r="4.5" />
+                            </g>
+                        }
+                    </svg>
+                </div>
+                <div class="safety-history-footer"><span><i></i> @Text.T("Post-weekend rating · 0–5 within each license", "赛事周末结束后的评分 · 各执照等级内为 0–5")</span><span>@Text.T("License changes can reset the score", "执照变化可能重置分数")</span></div>
+                <details class="safety-history-data"><summary>@Text.T("View weekend details", "查看赛事周末详情")</summary><ol>@foreach (var point in history) { <li>@PointLabel(point)</li> }</ol></details>
+            }
+            else
+            {
+                <div class="safety-history-empty"><span aria-hidden="true">↗</span><h3>@Text.T("Your next session starts the story.", "下一场比赛将开启你的故事。")</h3><p>@Text.T("Verified safety rating history will appear here after settlement. Practice does not affect your rating.", "结算后将在此显示已核验的安全评分历史。练习不影响评分。")</p></div>
+            }
+        </section>
+        <section class="career-best-laps safety-history" aria-labelledby="best-laps-title">
+            <header class="safety-history-heading">
+                <div><div class="eyebrow">@Text.T("TRACK RECORDS", "赛道记录")</div><h2 id="best-laps-title">@Text.T("Best laps", "最佳圈速")</h2></div>
+                <span class="history-window">@Text.T("VERIFIED FORMAL SESSIONS ONLY", "仅限已核验的正式节次")</span>
+            </header>
+            @if (trackRecords.Count > 0)
+            {
+                <p class="best-laps-caption">@Text.T("Personal bests by track layout. Expand a track to compare your cars.", "按赛道布局显示个人最佳成绩。展开赛道以比较各辆赛车。")</p>
+                @foreach (var track in trackRecords)
+                {
+                    <details class="track-record" @key="(track.TrackAssetId, track.LayoutKey)">
+                        <summary>
+                            <span class="track-record-name"><strong>@track.Fastest.TrackName</strong><small>@track.LayoutKey · @(track.Cars.Count == 1 ? Text.T("{0} car", "{0} 辆赛车", track.Cars.Count) : Text.T("{0} cars", "{0} 辆赛车", track.Cars.Count))</small></span>
+                            <span class="track-record-time">@CareerBestLaps.Format(track.Fastest.LapTime)<small>@Text.T("PERSONAL BEST", "个人最佳")</small></span>
+                            <span class="track-record-car">@track.Fastest.CarName<small>@track.Fastest.Kind · @track.Fastest.SettledAtUtc.ToLocalTime().ToString("MMM dd, yyyy")</small></span>
+                        </summary>
+                        <ul class="car-records" aria-label="@Text.T("Best laps per car", "各赛车的最佳圈速")">
+                            @foreach (var lap in track.Cars)
+                            {
+                                <li><span>@lap.CarName<small>@lap.Kind · @lap.SettledAtUtc.ToLocalTime().ToString("MMM dd, yyyy")</small></span><strong>@CareerBestLaps.Format(lap.LapTime)</strong></li>
+                            }
+                        </ul>
+                    </details>
+                }
+            }
+            else
+            {
+                <div class="safety-history-empty"><span aria-hidden="true">◷</span><h3>@Text.T("Your first record is ahead.", "你的第一项记录就在前方。")</h3><p>@Text.T("Complete a timed lap in a formal session, then settle its results. Best laps are saved with this career; practice does not count.", "在正式节次中完成计时圈并结算成绩。最佳圈速保存在此生涯中；练习不计入。")</p></div>
+            }
+        </section>
+    }
+    else { <p class="page-intro">@Text.T("Select or create a career from the map to see your stats.", "在地图中选择或创建生涯以查看统计。")</p> }
+</section>
+
+@code {
+    [Parameter] public CareerSummary? Career { get; set; }
+    [Parameter] public int ClaimedStars { get; set; }
+    [Parameter] public CareerDetail? Detail { get; set; }
+    private IReadOnlyList<SafetyHistoryPoint> history = [];
+    private IReadOnlyList<CareerTrackRecord> trackRecords = [];
+    protected override void OnParametersSet()
+    {
+        var selected = Career is not null && Detail?.Summary.CareerId == Career.CareerId ? Detail : null;
+        history = CareerSafetyHistory.BuildWeekends(selected);
+        trackRecords = CareerBestLaps.Build(selected);
+    }
+    private string X(int index) => (history.Count == 1 ? 484m : 64m + index * 840m / (history.Count - 1)).ToString("0.##", CultureInfo.InvariantCulture);
+    private static string Y(SafetyHistoryPoint point) => (230m - point.Score * 40m).ToString("0.##", CultureInfo.InvariantCulture);
+    private string ChartPoints => string.Join(" ", history.Select((point, index) => $"{X(index)},{Y(point)}"));
+    private static string PointLabel(SafetyHistoryPoint point) => $"{point.AtUtc.ToLocalTime():MMM dd, HH:mm} · {point.Kind} · {point.Grade} {point.Score:0.00}";
+    private static string ScorePercent(CareerSummary career) =>
+        Math.Clamp(career.GradeScore / (career.Grade == LicenseGrade.A ? 5m : 3m) * 100m, 0m, 100m)
+            .ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+}
+
+@code { [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; } }

@@ -1,0 +1,90 @@
+@using LMUPowerPack.App.Ui.Career
+@using LMUPowerPack.Domain
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div class="modal-scrim session-handoff-scrim">
+    <section class="career-modal session-handoff" role="dialog" aria-modal="true" aria-busy="@(SettlementPending ? "true" : "false")" aria-labelledby="session-check-title" tabindex="-1" @ref="dialog">
+        <h2 id="session-check-title">@(Notice.Settled ? Text.T("Results settled", "成绩已结算") : Notice.Outcome switch
+        {
+            SessionCheckOutcome.SavedProgress => Text.T("Save detected", "已检测到存档"),
+            SessionCheckOutcome.DnfReported => Text.T("DNF reported", "检测到 DNF（未完赛）"),
+            _ => Text.T("Results detected", "已检测到成绩")
+        })</h2>
+        @if (!string.IsNullOrWhiteSpace(Notice.Track)) { <p>@Notice.Track</p> }
+        @if (Notice.Save is { } saveNotice)
+        {
+            <p>@Text.T("You can continue this weekend later from the Career Map.", "稍后可在生涯地图选择“继续已存比赛”。")</p>
+            <dl class="result-detail-facts">
+                <div><dt>@Text.T("Session", "节次")</dt><dd>@CheckedSessionLabel(saveNotice.Kind)</dd></div>
+                @if (saveNotice.RemainingTime is { } remaining) { <div><dt>@Text.T("Time remaining", "剩余时间")</dt><dd>@CareerDisplayText.SaveClock(remaining)</dd></div> }
+                @if (saveNotice.ClassPosition is { } classPosition) { <div><dt>@Text.T("Class position", "组别名次")</dt><dd>@($"P{classPosition}")</dd></div> }
+                @if (saveNotice.OverallPosition is { } position) { <div><dt>@Text.T("Overall position", "总名次")</dt><dd>@($"P{position}")</dd></div> }
+                @if (saveNotice.CompletedLaps is { } laps) { <div><dt>@Text.T("Laps completed", "完成圈数")</dt><dd>@laps</dd></div> }
+                @if (saveNotice.BestLap is { } lap) { <div><dt>@Text.T("Best lap", "最佳圈速")</dt><dd>@lap.ToString(@"m\:ss\.fff")</dd></div> }
+                @if (!string.IsNullOrWhiteSpace(saveNotice.Car)) { <div><dt>@Text.T("Car", "赛车")</dt><dd>@saveNotice.Car</dd></div> }
+                <div><dt>@Text.T("Saved at", "保存时间")</dt><dd>@saveNotice.SavedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</dd></div>
+            </dl>
+        }
+        else
+        {
+            @foreach (var result in Notice.Results)
+            {
+                <section aria-label="@CheckedSessionLabel(result.Kind)">
+                    <h3>@CheckedSessionLabel(result.Kind)</h3>
+                    <dl class="result-detail-facts">
+                        <div><dt>@Text.T("Status", "状态")</dt><dd>@(string.IsNullOrEmpty(result.FinishStatus) || result.FinishStatus == "None" ? Text.T("Result recorded", "成绩已记录") : UiMessageText.FinishStatusLabel(result.FinishStatus, Text.Language))</dd></div>
+                        @if (result.ClassPosition is { } classPosition) { <div><dt>@Text.T("Class position", "组别名次")</dt><dd>@($"P{classPosition}")</dd></div> }
+                        @if (result.OverallPosition is { } position) { <div><dt>@Text.T("Overall position", "总名次")</dt><dd>@($"P{position}")</dd></div> }
+                        @if (result.Laps is { } laps) { <div><dt>@Text.T("Laps completed", "完成圈数")</dt><dd>@laps</dd></div> }
+                        @if (result.BestLap is { } lap) { <div><dt>@Text.T("Best lap", "最佳圈速")</dt><dd>@lap.ToString(@"m\:ss\.fff")</dd></div> }
+                    </dl>
+                </section>
+            }
+            @if (Notice.AttemptId is not null)
+            {
+                <p role="status">@(SettlementPending ? Text.T("Settling this weekend's results…", "正在结算本赛事周末的成绩…")
+                    : Notice.Settled ? Text.T("Safety rating and stars are recorded. View Results for the breakdown.", "安全评分和星数已记录，可在成绩页面查看详情。")
+                    : Notice.SettlementIssue is not null ? Text.T("Automatic settlement could not finish. Open Results to retry settlement.", "自动结算未完成，请前往成绩页面重试结算。")
+                    : Notice.Outcome == SessionCheckOutcome.DnfReported
+                    ? Text.T("The game reported a DNF. Open Results to review it before settling.", "LMU 报告未完赛。请在成绩页面核验后结算。")
+                    : Text.T("Open Results and select Settle results to record your safety rating and stars.", "打开成绩页面并点击「结算成绩」，即可记入安全评分和星数。"))</p>
+                @if (!string.IsNullOrWhiteSpace(Notice.SettlementIssue)) { <p>@Notice.SettlementIssue</p> }
+            }
+        }
+        @if (Notice.Source != SessionLaunchSource.Placement)
+        {
+            <button class="primary-button modal-submit" type="button" disabled="@SettlementPending" @onclick="() => OnViewResults.InvokeAsync()">@Text.T("View results", "查看成绩")</button>
+        }
+        <button class="@(Notice.Source == SessionLaunchSource.Placement ? "primary-button modal-submit" : "text-button")" type="button" disabled="@SettlementPending" @onclick="() => OnClose.InvokeAsync()">@(Notice.Save is null ? Text.T("OK", "确定") : Text.T("Back to Career Map", "返回生涯地图"))</button>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public SessionCheckNotice Notice { get; set; } = default!;
+    [Parameter] public bool SettlementPending { get; set; }
+    [Parameter] public EventCallback OnViewResults { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private LMUPowerPack.Ui.UiLanguage CurrentUiLanguage { get; set; }
+    private ElementReference dialog;
+    private IJSObjectReference? module;
+
+    private string CheckedSessionLabel(SessionKind kind) => kind switch
+    {
+        SessionKind.Qualifying => Text.T("Qualifying", "排位赛"),
+        SessionKind.Practice => Text.T("Practice", "练习"),
+        _ => Text.T("Race", "正赛")
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./dialog.js");
+        await module.InvokeVoidAsync("focusModal", dialog);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null) await module.DisposeAsync();
+    }
+}

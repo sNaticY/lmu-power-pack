@@ -1,0 +1,78 @@
+@implements IDisposable
+@using LMUPowerPack.App.Diagnostics
+@inject ErrorReportingService Reports
+
+@if (!FirstUse || Reports.Consent is null)
+{
+    <section class="@(FirstUse ? "diagnostics-consent" : "diagnostics-settings")" aria-label="@Text.T("Error reporting", "错误上报")">
+        @if (!FirstUse)
+        {
+            <div class="settings-section-title"><span>06</span><h3>@Text.T("ERROR REPORTING", "错误上报")</h3><small>@(Reports.IsEnabled ? Text.T("ON", "已开启") : Text.T("OFF", "已关闭"))</small></div>
+        }
+        @if (FirstUse)
+        {
+            <p>@Text.T("Optional error reports help fix PowerPack. Reporting is off until you choose to enable it. Declining does not affect any app features.", "可选的错误报告用于修复 PowerPack，主动开启前不会上报。拒绝不会影响任何功能。")</p>
+        }
+        else
+        {
+            <label class="diagnostics-toggle-row" for="error-reporting-toggle">
+                <span class="diagnostics-toggle-label"><b>@Text.T("Automatic error reports", "自动错误上报")</b><small>@(Reports.NetworkAllowed ? Text.T("Optional. Helps fix PowerPack; off until you enable it.", "可选，用于修复 PowerPack，主动开启前不会上报。") : Text.T("Unavailable in this offline test window.", "此离线测试窗口已禁用错误上报。"))</small></span>
+                <span class="diagnostics-toggle">
+                    <input id="error-reporting-toggle" type="checkbox" role="switch" @bind:get="Reports.IsEnabled" @bind:set="SetConsentAsync" disabled="@(busy || (!Reports.NetworkAllowed && !Reports.IsEnabled))" />
+                    <span class="diagnostics-toggle-track" aria-hidden="true"></span>
+                </span>
+            </label>
+        }
+        <details class="diagnostics-privacy">
+            <summary>@Text.T("What is sent · privacy notice", "发送哪些信息 · 隐私说明")</summary>
+            <p>@Text.T("If enabled, future errors send the app version, Windows/runtime version, process architecture, a fixed error code, exception type, cleaned code stack and random report/operation IDs to Sentry's EU region (Germany). Exception messages, local usernames and full paths are excluded.", "开启后，后续错误会将应用版本、Windows／运行时版本、进程架构、固定错误代码、异常类型、清理后的代码堆栈及随机报告／操作编号发送到 Sentry 欧盟地区（德国）。异常原文、本机用户名和完整路径不会发送。")</p>
+            <p>@Text.T("No career, save, result XML, screenshot, local logs or driving recordings are uploaded. Reports do not use a permanent player identifier. Sentry may process network connection information; reports are not claimed to be anonymous.", "不上传生涯、存档、成绩 XML、截图、本地日志或驾驶录制，不使用永久玩家标识。Sentry 仍可能处理网络连接信息，因此不能视为完全匿名。")</p>
+            <p>@Text.T("Only errors are reported. Tracing, profiling, replay, log upload and session statistics are disabled. Earlier local errors are never uploaded when you first enable reporting.", "仅上报错误；追踪、性能分析、回放、日志上传及会话统计均关闭。首次开启不会追溯上传之前的本地错误。")</p>
+            <p>@Text.T("Pending reports are limited to 100 / 10 MiB / 7 days. You can withdraw in Settings; this cancels further sends and clears pending error reports. Local logs and player data are kept. Uploaded reports remain subject to Sentry's retention policy; request deletion using the contact below.", "待发报告上限为 100 条／10 MiB／7 天。可随时在设置中撤回，停止后续发送并清理待发错误报告，本地日志和玩家数据保留。已上传报告按 Sentry 的保留政策处理，可通过下方邮箱申请删除。")</p>
+            <p>@Text.T("Privacy and report deletion:", "隐私及报告删除联系：") <a href="mailto:snatic.liu@gmail.com">@ErrorReportingService.ContactEmail</a></p>
+        </details>
+        @if (FirstUse)
+        {
+            <div class="diagnostics-actions">
+                <button class="text-button" type="button" disabled="@(busy || !Reports.NetworkAllowed)" @onclick="() => SetConsentAsync(true)">@Text.T("Enable error reporting", "开启错误上报")</button>
+                <button class="text-button" type="button" disabled="@busy" @onclick="() => SetConsentAsync(false)">@Text.T("Keep off", "保持关闭")</button>
+            </div>
+        }
+        @if (!FirstUse)
+        {
+            <small>@Text.T("Build {0} · {1}", "构建 {0} · {1}", Reports.BuildId, Reports.EnvironmentName)</small>
+            @if (Reports.LastReportId is { } id) { <p role="status">@Text.T("Last queued report: {0}. A report ID does not confirm delivery.", "最近排队报告：{0}。有报告编号不代表已成功上传。", id)</p> }
+            @if (OnOpenSupport.HasDelegate)
+            {
+                <button type="button" class="diagnostics-support-button" @ref="supportButton" @onclick="() => OnOpenSupport.InvokeAsync()"><span>@Text.T("Diagnostics & feedback", "诊断与反馈")</span><span aria-hidden="true">→</span></button>
+            }
+        }
+        @if (Reports.HasLocalFailure) { <p role="status">@Text.T("Error reporting encountered a local or network failure. You can keep using the app.", "错误上报遇到本地或网络问题，可以继续正常使用应用。")</p> }
+        @if (error.Length > 0) { <p role="alert">@error</p> }
+    </section>
+}
+
+@code {
+    [Parameter] public bool FirstUse { get; set; }
+    [Parameter] public EventCallback OnOpenSupport { get; set; }
+    [CascadingParameter(Name = "UiLanguage")] private UiLanguage Language { get; set; }
+    private bool busy;
+    private string error = "";
+    private ElementReference supportButton;
+    public ValueTask FocusSupportButtonAsync() => supportButton.FocusAsync(preventScroll: true);
+    protected override void OnInitialized() => Reports.Changed += Refresh;
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+    private async Task SetConsentAsync(bool allow)
+    {
+        busy = true; error = "";
+        try { await Reports.SetConsentAsync(allow); }
+        catch (Exception)
+        {
+            error = allow
+                ? Text.T("Could not save this choice. Reporting remains off.", "无法保存此选择，错误上报保持关闭。")
+                : Text.T("Reporting is off for this run, but the choice or cache cleanup could not be saved. Check local storage before restarting.", "本次运行已停止上报，但无法保存选择或清理缓存。重启前请检查本地存储。");
+        }
+        finally { busy = false; }
+    }
+    public void Dispose() => Reports.Changed -= Refresh;
+}

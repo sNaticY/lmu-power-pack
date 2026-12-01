@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>LMUPowerPack.App</RootNamespace>
+    <AssemblyName>LMUPowerPack.App</AssemblyName>
+    <ApplicationIcon>wwwroot\assets\app-icon\app.ico</ApplicationIcon>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PathMap>$(MSBuildProjectDirectory)\..=/src</PathMap>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Photino.Blazor" Version="4.0.13" />
+    <PackageReference Include="Sentry" Version="7.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Update="Content\careers.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="Content\placement-baselines.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="Content\placement.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="Content\track-installs.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="Content\track-dlc.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="Content\grid-previews.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Update="wwwroot\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Configuration)' != 'Debug'">
+    <Content Remove="wwwroot\content-editor.js" />
+  </ItemGroup>
+
+  <Target Name="BuildLmuContextBridge" BeforeTargets="AssignTargetPaths" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <PropertyGroup>
+      <LmuNativeBuildDirectory>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)lmu-native'))</LmuNativeBuildDirectory>
+    </PropertyGroup>
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\Native\LmuContextBridge\build.ps1&quot; -OutputDirectory &quot;$(LmuNativeBuildDirectory)&quot;" />
+    <ReadLinesFromFile File="$(LmuNativeBuildDirectory)\artifact-path.txt">
+      <Output TaskParameter="Lines" ItemName="LmuNativeArtifact" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <Content Include="@(LmuNativeArtifact)" Link="native\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <Content Include="$(LmuNativeBuildDirectory)\latest.json" Link="native\latest.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>
