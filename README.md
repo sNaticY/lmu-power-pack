@@ -1,5 +1,9 @@
 # LMU Power Pack
 
+[![Latest release](https://img.shields.io/github/v/release/sNaticY/lmu-power-pack?label=release)](https://github.com/sNaticY/lmu-power-pack/releases/latest)
+[![Windows release](https://github.com/sNaticY/lmu-power-pack/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/sNaticY/lmu-power-pack/actions/workflows/release.yml)
+[![Support on Patreon](https://img.shields.io/badge/Patreon-Support-E85D4A?logo=patreon&logoColor=white)](https://www.patreon.com/cw/lmupowerpack)
+
 LMU Power Pack is an unofficial Windows career companion for Le Mans Ultimate. It sets up practice and race weekends, loads them to the pit garage, and reads completed sessions for your career record. You click **Start Driving** in LMU when you are ready.
 
 LMU Power Pack 是面向《Le Mans Ultimate》的非官方 Windows 生涯助手。它会配置练习和赛事周末、加载至维修车库，并读取已完成的节次以更新生涯记录。准备就绪后，由你在 LMU 中点击 **开始驾驶**。
