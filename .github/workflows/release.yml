@@ -1,0 +1,124 @@
+name: Windows release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/release.yml'
+      - 'Installer/**'
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version to build
+        default: '0.1.0'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Build Windows installer
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - name: Read version
+        id: version
+        shell: pwsh
+        env:
+          BUILD_VERSION: ${{ inputs.version || '0.1.0' }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_EVENT_NAME -eq 'push') {
+            $env:GITHUB_REF_NAME
+          } else {
+            "v$env:BUILD_VERSION"
+          }
+          if ($tag -cnotmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z') {
+            throw 'Use a stable version such as v0.1.0.'
+          }
+          "value=$($tag.Substring(1))" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Run JavaScript tests
+        run: node --test Tests/map-connections.test.mjs Tests/error-reporting.test.mjs Native/LmuContextBridge/context.test.mjs
+
+      - name: Build installer and checksum
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          $inno = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (!$inno) {
+            $inno = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          }
+          if (!(Test-Path -LiteralPath $inno -PathType Leaf)) {
+            throw 'Inno Setup was not found on the Windows runner.'
+          }
+          $webView2 = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2124701' -OutFile $webView2 -MaximumRetryCount 3
+          $output = Join-Path $env:RUNNER_TEMP 'lmupowerpack-release'
+          ./Installer/Build-Installer.ps1 -Version $env:RELEASE_VERSION -InnoCompiler $inno -WebView2Installer $webView2 -OutputDirectory $output
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LMUPowerPack-${{ steps.version.outputs.value }}-win-x64
+          path: |
+            ${{ runner.temp }}/lmupowerpack-release/LMUPowerPack-${{ steps.version.outputs.value }}-win-x64-Setup.exe
+            ${{ runner.temp }}/lmupowerpack-release/LMUPowerPack-${{ steps.version.outputs.value }}-win-x64-Setup.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    name: Publish GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: LMUPowerPack-${{ needs.package.outputs.version }}-win-x64
+          path: release
+
+      - name: Publish installer and checksum
+        shell: bash
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          tag="v$RELEASE_VERSION"
+          installer="LMUPowerPack-$RELEASE_VERSION-win-x64-Setup.exe"
+          sha256sum --strict --check "$installer.sha256"
+
+          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft'); then
+            if [ "$draft" = false ]; then
+              echo "Release $tag is already published."
+              exit 0
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft --generate-notes
+          fi
+          gh release upload "$tag" "$installer" "$installer.sha256" --clobber
+          gh release edit "$tag" --draft=false --latest
