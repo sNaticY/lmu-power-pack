@@ -1,6 +1,7 @@
 #define AppName "LMU Power Pack"
 #define AppExe "LMUPowerPack.App.exe"
 #define WebView2Installer "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
+#define HasChineseMessages FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
 
 [Setup]
 AppId={{AA26F43F-C0D9-4BAD-A092-E0C6057BD141}
@@ -29,15 +30,19 @@ SolidCompression=yes
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
+#if HasChineseMessages
 Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#endif
 
 [CustomMessages]
 en.DependencyError=The bundled Microsoft Edge WebView2 Runtime could not be installed. Repair WebView2 and run Setup again.
-zh.DependencyError=无法安装附带的 Microsoft Edge WebView2 运行时。请修复 WebView2 后重新运行安装程序。
 en.BackupError=Setup could not back up the existing careers.json. Check the installation folder's permissions and available space, then try again.
-zh.BackupError=无法备份现有 careers.json。请检查安装目录的权限和可用空间后重试。
 en.ChooseProgramDirectory=Choose a program directory outside the PowerPack player data folder.
+#if HasChineseMessages
+zh.DependencyError=无法安装附带的 Microsoft Edge WebView2 运行时。请修复 WebView2 后重新运行安装程序。
+zh.BackupError=无法备份现有 careers.json。请检查安装目录的权限和可用空间后重试。
 zh.ChooseProgramDirectory=请选择 PowerPack 玩家数据目录之外的程序目录。
+#endif
 
 [Files]
 Source: "{#WebView2Dir}\{#WebView2Installer}"; Flags: dontcopy
